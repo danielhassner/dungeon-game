@@ -42,7 +42,7 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 - Use a spell or ability enough and it offers to evolve into one of two new forms.
 - Look for cracks in the walls. Heavy hits, explosions and bottled fire open hidden rooms. Mirrors, singing runes and stone faces guard others.
 - Monsters drop parts. Learn recipes by filling the bestiary, then craft at a workbench.
-- Rescued travelers move to Lanternrest, a town in the sky that keeps growing between runs. Waystones on every third floor or so lead there and back.
+- Rescued travelers move to Lanternrest, a town in the sky that keeps growing between runs. Waystones on floors 1, 4, 7 and so on lead there and back.
 - When a companion trusts you completely, their story ends in a boss fight of its own.
 - Embers last between runs. Spend them in the Sanctum on classes, familiars and small lasting gifts.
 - The daily dungeon has the same class, twists and floors for everyone on the same date. Any other run can be shared by its seed, shown in the Fellowship window.
