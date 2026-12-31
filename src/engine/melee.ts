@@ -3,20 +3,24 @@ import { audio } from './Audio';
 import type { Entity } from './entity';
 import type { Game } from './Game';
 import type { Player } from './Player';
+import { strikeWalls } from './puzzles';
 
 const RUNES = ['ᚱ', 'ᛏ', 'ᚢ', 'ᚨ', 'ᚲ', 'ᚷ'];
 
-export function useMeleeAbility(game: Game, p: Player, id: string, m: { x: number; y: number }) {
-    const a = MELEE_ABILITY_DB[id]; if (!a || id === 'basic_attack') return;
+/** What an evolution does to a skill: stronger, wider, and with something extra on every hit. */
+export interface MeleeMod { k: number; range: number; extra?: string; }
+export function useMeleeAbility(game: Game, p: Player, id: string, m: { x: number; y: number }, mod: MeleeMod = { k: 1, range: 1 }) {
+    const base = MELEE_ABILITY_DB[id]; if (!base || id === 'basic_attack') return; const a = { ...base, range: base.range * mod.range };
     const { fx, level } = game, angle = Math.atan2(m.y - p.y, m.x - p.x);
     p.meleeCooldowns[id] = a.cooldown;
     // Abilities scale with your weapon, so upgrading gear makes every skill better.
-    const dmg = a.damage + p.weaponDamage * 0.6;
+    const dmg = (a.damage + p.weaponDamage * 0.6) * mod.k;
+    strikeWalls(game, p.x + Math.cos(angle) * 60, p.y + Math.sin(angle) * 60, 34);
     const swing = (t: number) => { p.swingTime = p.swingMax = t; p.swingAngle = angle; p.swingDir *= -1; audio.play('swing'); };
     const each = (test: (e: Entity) => boolean, fn: (e: Entity) => void) => { let n = 0; game.targets().forEach(e => { if (test(e)) { fn(e); n++; } }); return n; };
     const near = (r: number, x = p.x, y = p.y) => (e: Entity) => Math.hypot(x - e.x, y - e.y) < r + game.radius(e) * 0.5;
     const arc = (w: number) => (e: Entity) => p.inArc(e, angle, a.range + game.radius(e) * 0.6, w) && level.lineOfSight(p.x, p.y, e.x, e.y);
-    const hit = (e: Entity, d = dmg, knock = 0) => game.damageEnemy(e, d, { melee: true, by: p, color: a.color, knock });
+    const hit = (e: Entity, d = dmg, knock = 0) => { game.damageEnemy(e, d, { melee: true, by: p, color: a.color, knock }); if (mod.extra) game.applyEffect(e, mod.extra, d); };
 
     switch (id) {
         case 'quick_strike':

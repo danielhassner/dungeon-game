@@ -11,8 +11,10 @@ import type { Game } from './Game';
 import { audio } from './Audio';
 import { rules } from './rules';
 import { angleDiff, clamp, isoX } from './iso';
-import { castSpell } from './spellcasting';
-import { useMeleeAbility } from './melee';
+import { castEvolved, strikeEvolved } from './evolve';
+import { useCrafted } from './craft';
+import { strikeWalls } from './puzzles';
+import { FINALES } from '../data/finales';
 import { castUltimate, onDash, onShot, onSwing, tickPowers } from './powers';
 
 /** Total experience needed to reach a level. Each level asks for a little more than the last. */
@@ -23,7 +25,7 @@ const NO_STATS = (): Stats => ({ crit: 0, lifesteal: 0, hp: 0, speed: 0, spell: 
 /** What somebody wants to do this frame, wherever it came from: keyboard, touch, or a gamepad. */
 export interface Controls { dir: { x: number; y: number } | null; aim: { x: number; y: number }; dash: boolean; attack: boolean; spells: boolean[]; melee: boolean[]; ultimate: boolean; }
 
-const SAVED = ['x', 'y', 'hp', 'baseMaxHp', 'xp', 'level', 'color', 'name', 'role', 'icon', 'story', 'baseDamage', 'equipment', 'inventory', 'hotbar', 'meleeSlots', 'downed', 'isHero', 'classId', 'boons', 'perks', 'familiar', 'bond', 'chapter', 'storyN', 'ult', 'usedWind', 'relics'] as const;
+const SAVED = ['x', 'y', 'hp', 'baseMaxHp', 'xp', 'level', 'color', 'name', 'role', 'icon', 'story', 'baseDamage', 'equipment', 'inventory', 'hotbar', 'meleeSlots', 'downed', 'isHero', 'classId', 'boons', 'perks', 'familiar', 'bond', 'chapter', 'storyN', 'ult', 'usedWind', 'relics', 'mastery', 'evolved', 'ascended'] as const;
 
 /** A playable character: the hero, or a rescued companion you can swap to. */
 export class Player {
@@ -54,6 +56,10 @@ export class Player {
     proc: Record<string, number> = {};
     /** Current velocity, which only matters on ice. */
     vx = 0; vy = 0;
+    /** How often each ability was used, and what it grew into. */
+    mastery: Record<string, number> = {}; evolved: Record<string, string> = {};
+    /** Their last fight is won: they are more than they were. */
+    ascended = false;
 
     // Timers, all in seconds.
     manaShieldTimer = 0; portalCooldown = 0; hasteTimer = 0; etherealTimer = 0; fortressTimer = 0; parryTimer = 0; warCryTimer = 0; powerTimer = 0; stormTimer = 0;
@@ -116,7 +122,7 @@ export class Player {
         }
         for (const s in this.setCount) { if (this.setCount[s] >= 2) add(SETS[s].two); if (this.setCount[s] >= setNeed(s)) { give(SETS[s].full); this.fullSets.push(s); } }
         const story = STORIES[this.role];
-        if (story) { add(story.reward, this.bond); if (this.bond >= 3) give(story.power); }
+        if (story) { add(story.reward, this.bond); if (this.bond >= 3) give(story.power); if (this.ascended) add(FINALES[this.role]?.gift); }
         else { const c = CLASSES[this.classId] || CLASSES.wanderer; add(c.stats); give(c.power); }
         for (const id in this.boons) { const b = boonById[id]; if (!b) continue; add(b.stats, this.boons[id]); give(b.power); }
         for (const id in this.perks) { const k = PERKS[id]; if (!k || !this.perks[id]) continue; add(k.stats, this.perks[id]); give(k.power); }
@@ -125,12 +131,12 @@ export class Player {
         this.hp = Math.min(this.hp, this.maxHp);
     }
     has(p: Power) { return this.powers.has(p); }
-    charge(n: number) { this.ult = Math.min(100, this.ult + n); }
+    charge(n: number) { this.ult = Math.min(100, this.ult + n * rules.ult); }
     /** Turns a listed cooldown into the real one. */
     cooled(s: number) { return s * (1 - Math.min(0.5, this.stats.cdr / 100)); }
     heal(n: number, game?: Game) {
         const before = this.hp;
-        this.hp = Math.min(this.maxHp, this.hp + n);
+        this.hp = Math.min(this.maxHp, this.hp + n * rules.heal);
         const got = Math.round(this.hp - before);
         if (game && got > 0) game.fx.text(this.x, this.y, `+${got}`, '#7dff9a', 17);
     }
@@ -141,6 +147,7 @@ export class Player {
     useItem(idx: number, game: Game) {
         const it = this.inventory[idx]; if (!it) return;
         if (it.id === 'gold_pile') { game.addGold(it.value); this.inventory[idx] = null; }
+        else if (it.crafted && it.type === 'potion') { if (useCrafted(game, this, it.id)) this.inventory[idx] = null; else audio.play('deny'); }
         else if (it.type === 'potion') {
             if (it.id === 'health_potion') { if (this.hp >= this.maxHp) { game.log('You are already at full health.'); audio.play('deny'); return; } this.heal(Math.max(it.value, this.maxHp * 0.4), game); }
             else { Object.keys(this.cooldowns).forEach(k => this.cooldowns[k] = Math.max(0, this.cooldowns[k] - it.value)); game.log('Arcane energy floods back. Cooldowns refreshed!'); }
@@ -226,11 +233,12 @@ export class Player {
         }
     }
 
-    speed(base = 400) {
+    speed(base = 400, game?: Game) {
         let s = base * (1 + this.stats.speed / 100) * (this.isHero ? CLASSES[this.classId]?.speed || 1 : 1) * rules.speed;
         if (this.hasteTimer > 0) s *= 1.45;
         if (this.etherealTimer > 0) s *= 1.25;
         if (this.slowTimer > 0) s *= 0.5;
+        const w = game?.level.weather; if (w === 'wind') s *= 1.12; else if (w === 'snow') s *= 0.95;
         if (this.rootTimer > 0) s = 0;
         return s;
     }
@@ -245,11 +253,12 @@ export class Player {
         if (this.fearTimer > 0) { dir += Math.sin(game.time * 7) * 1.6; }
 
         if (c.dash && this.dashCd <= 0 && this.rootTimer <= 0) {
-            this.dashCd = this.cooled(1.1); this.dashTimer = 0.17; this.invuln = Math.max(this.invuln, 0.26);
+            this.dashCd = this.cooled(1.1) * (level.weather === 'leaves' ? 0.75 : 1); this.dashTimer = 0.17; this.invuln = Math.max(this.invuln, 0.26);
             this.dashAngle = this.moving ? dir : this.aim;
             audio.play('dash'); onDash(game, this);
+            if (level.weather === 'leaves') { this.invuln = Math.max(this.invuln, 0.42); for (const c of ['#ff9a4a', '#e2622f', '#ffd36a']) game.fx.spray(this.x, this.y, c, 7, 190, { grav: 40, glow: false }); }
         }
-        const s = this.speed(), tx = this.moving ? Math.cos(dir) * s : 0, ty = this.moving ? Math.sin(dir) * s : 0;
+        const s = this.speed(400, game), tx = this.moving ? Math.cos(dir) * s : 0, ty = this.moving ? Math.sin(dir) * s : 0;
         if (level.hazardAt(this.x, this.y) === HAZARD.ice && !this.has('hazardWalker')) { const k = 1 - Math.exp(-dt * 2.1); this.vx += (tx * 1.15 - this.vx) * k; this.vy += (ty * 1.15 - this.vy) * k; } else { this.vx = tx; this.vy = ty; }
         if (this.dashTimer > 0) {
             level.move(this, Math.cos(this.dashAngle) * 1250 * dt, Math.sin(this.dashAngle) * 1250 * dt);
@@ -267,7 +276,7 @@ export class Player {
     castSlot(i: number, game: Game, at = game.input.mousePosWorld) {
         const id = this.hotbar[i];
         if (!id || !SPELL_DB[id] || (this.cooldowns[id] || 0) > 0) return;
-        const cd = castSpell(game, this, id, at);
+        const cd = castEvolved(game, this, id, at);
         if (cd === null) return;
         const again = this.has('overload') && Math.random() < 0.2;
         if (again) { game.fx.text(this.x, this.y, 'OVERLOAD', '#8fd0ff', 15, 90); game.fx.spray(this.x, this.y, '#8fd0ff', 10); }
@@ -276,7 +285,7 @@ export class Player {
     useMelee(slot: string, game: Game, at = game.input.mousePosWorld) {
         const id = this.meleeSlots[slot];
         if (!id || (this.meleeCooldowns[id] || 0) > 0) return;
-        useMeleeAbility(game, this, id, at); this.meleeCooldowns[id] = this.cooled(this.meleeCooldowns[id] || 0);
+        this.meleeCooldowns[id] = this.cooled(strikeEvolved(game, this, id, at));
     }
 
     /** A normal weapon attack. Every third swing in a row lands as a heavy finisher. */
@@ -297,7 +306,7 @@ export class Player {
         this.swingTime = this.swingMax = c.speed * (finisher ? 1.25 : 1);
         audio.play('swing');
         const arc = c.arc * (finisher ? 1.35 : 1), range = c.range * (finisher ? 1.1 : 1);
-        let hits = 0;
+        let hits = 0; strikeWalls(game, this.x + Math.cos(angle) * range * 0.6, this.y + Math.sin(angle) * range * 0.6, 30);
         game.targets().forEach(e => {
             if (!this.inArc(e, angle, range + game.radius(e) * 0.6, arc) || !game.level.lineOfSight(this.x, this.y, e.x, e.y)) return;
             game.damageEnemy(e, dmg * (finisher ? 1.6 : 1), { melee: true, by: this, knock: c.knock * (finisher ? 2 : 1) });

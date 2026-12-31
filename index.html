@@ -26,7 +26,7 @@
           <button id="load-btn" class="menu-btn primary" hidden>CONTINUE SAGA<small id="save-info"></small></button>
           <button id="start-btn" class="menu-btn">START ADVENTURE</button>
           <button id="daily-btn" class="menu-btn">DAILY DUNGEON<small id="daily-info"></small></button>
-          <div class="menu-pair"><button id="sanctum-btn" class="menu-btn">SANCTUM</button><button id="chronicle-btn" class="menu-btn">CHRONICLE</button></div>
+          <div class="menu-pair three"><button id="sanctum-btn" class="menu-btn">SANCTUM</button><button id="chronicle-btn" class="menu-btn">CHRONICLE</button><button id="board-btn" class="menu-btn">SCORES</button></div>
           <button id="sandbox-btn" class="menu-btn">SANDBOX MODE</button>
           <button id="controls-btn" class="menu-btn">CONTROLS &amp; SETTINGS</button>
           <button id="quit-btn" class="menu-btn quiet" hidden>ABANDON QUEST</button>
@@ -193,6 +193,10 @@
       <header class="drag-handle"><h3>The Chronicle</h3><button class="close-btn" id="close-chronicle" aria-label="Close">✕</button></header>
       <div class="tabs" id="chronicle-tabs"><button data-tab="bestiary">Bestiary</button><button data-tab="deeds">Achievements</button><button data-tab="sets">Sets</button><button data-tab="legends">Legends</button></div>
       <div id="chronicle-body"></div>
+    </div>
+    <div id="board-panel" class="window parchment" hidden>
+      <header class="drag-handle"><h3>Daily Leaderboard</h3><button class="close-btn" id="close-board" aria-label="Close">✕</button></header>
+      <div id="board-body"></div>
     </div>
     <div id="sanctum-panel" class="window parchment" hidden>
       <header class="drag-handle"><h3>The Sanctum</h3><button class="close-btn" id="close-sanctum" aria-label="Close">✕</button></header>

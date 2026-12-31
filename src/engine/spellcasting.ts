@@ -7,28 +7,31 @@ import type { Game } from './Game';
 import type { Player } from './Player';
 import { Portal } from './Portal';
 import { angleDiff } from './iso';
+import { strikeWalls } from './puzzles';
 
 const EFFECT_SFX: Record<string, Sfx> = { burn: 'fire', slow: 'ice', chain: 'lightning', root: 'lightning', shatter: 'ice', fear: 'dark', curse: 'dark', lifesteal: 'dark', poison: 'poison', purify: 'holy', regen: 'heal', blind: 'holy', knockback: 'dash', petrify: 'break', weaken: 'dark' };
 export const spellSound = (s: Spell): Sfx => EFFECT_SFX[s.effect || ''] || 'cast';
 
+/** Changes an evolution makes to the way a spell flies. */
+export interface CastMod { pierce?: boolean; size?: number; twin?: number; extra?: Spell['effect']; }
 /**
  * Casts a spell and returns its cooldown in seconds,
  * or null if nothing should go on cooldown yet.
  */
-export function castSpell(game: Game, p: Player, id: string, at: { x: number; y: number }): number | null {
-    const s = SPELL_DB[id], { fx, level } = game;
+export function castSpell(game: Game, p: Player, id: string, at: { x: number; y: number }, form?: Spell, mod: CastMod = {}): number | null {
+    const s = form || SPELL_DB[id], { fx, level } = game;
     const a = Math.atan2(at.y - p.y, at.x - p.x);
     // Area spells grow with level just like bolts do.
     const power = s.damage * (1 + (p.level - 1) * 0.1);
     const foesIn = (x: number, y: number, r: number, fn: (e: Entity) => void) => game.targets().forEach(e => { if (Math.hypot(x - e.x, y - e.y) < r + game.radius(e) * 0.5) fn(e); });
-    const hit = (e: Entity, dmg: number, extra = {}) => game.damageEnemy(e, dmg, { spell: true, by: p, color: s.color, ...extra });
+    const hit = (e: Entity, dmg: number, extra = {}) => { game.damageEnemy(e, dmg, { spell: true, by: p, color: s.color, ...extra }); if (mod.extra) game.applyEffect(e, mod.extra, dmg); };
     // Ground-targeted spells cannot be dropped through walls.
     const aim = () => { let x = p.x, y = p.y; const d = Math.min(Math.hypot(at.x - p.x, at.y - p.y), 620), n = Math.ceil(d / 14); for (let i = 1; i <= n; i++) { const nx = p.x + Math.cos(a) * d * i / n, ny = p.y + Math.sin(a) * d * i / n; if (level.isWall(nx, ny)) break; x = nx; y = ny; } return { x, y }; };
     p.swingAngle = a; p.swingTime = Math.max(p.swingTime, 0.16); p.swingMax = 0.3;
     audio.play(spellSound(s));
 
     if (s.type === 'projectile') {
-        game.shoot(p.x, p.y, a, s.id, p, s.damage + (s.damage > 0 ? p.level * 5 : 0), s.color, s.projectileShape, s.effect, { spell: true, pierce: s.id === 'prismatic_ray', speed: s.id === 'fireball' || s.id === 'living_bomb' ? 550 : 800 });
+        for (let i = 0; i <= (mod.twin || 0); i++) game.shoot(p.x, p.y, a + (i ? Math.ceil(i / 2) * (i % 2 ? 0.16 : -0.16) : 0), s.id, p, s.damage + (s.damage > 0 ? p.level * 5 : 0), s.color, s.projectileShape, s.effect, { spell: true, pierce: s.id === 'prismatic_ray' || mod.pierce, size: mod.size, also: mod.extra, speed: s.id === 'fireball' || s.id === 'living_bomb' ? 550 : 800 });
         if (p.has('echo') && s.damage > 0 && s.id !== 'living_bomb') for (const o of [-0.2, 0.2]) fx.after(0.12, () => game.shoot(p.x, p.y, a + o, s.id, p, (s.damage + p.level * 5) * 0.4, s.color, s.projectileShape, s.effect, { spell: true, proc: true, speed: 760 }));
         return s.cooldown;
     }
@@ -45,7 +48,7 @@ export function castSpell(game: Game, p: Player, id: string, at: { x: number; y:
                 hit(e, power, { knock: s.effect === 'knockback' ? 260 : 20 }); game.applyEffect(e, s.effect, power);
             });
         } else if (s.aoeType === 'line') {
-            fx.burst('line_fissure', p.x, p.y, s.color, 0.6, { angle: a }); fx.kick(8); audio.play('boom', 0.5);
+            fx.burst('line_fissure', p.x, p.y, s.color, 0.6, { angle: a }); for (let i = 60; i <= 420; i += 60) strikeWalls(game, p.x + Math.cos(a) * i, p.y + Math.sin(a) * i, 20); fx.kick(8); audio.play('boom', 0.5);
             game.targets().forEach(e => {
                 const dx = e.x - p.x, dy = e.y - p.y, along = dx * Math.cos(a) + dy * Math.sin(a), off = Math.abs(-dx * Math.sin(a) + dy * Math.cos(a));
                 if (along < 0 || along > 420 || off > 60 + game.radius(e) * 0.5) return;
@@ -70,7 +73,7 @@ export function castSpell(game: Game, p: Player, id: string, at: { x: number; y:
             fx.burst('ring', t.x, t.y, s.color, 0.7, { r: 200 }); fx.burst('meteor', t.x, t.y, s.color, 0.7);
             fx.after(0.7, () => {
                 fx.burst('explosion', t.x, t.y, s.color, 0.6, { r: 230 }); fx.burst('fire_crater', t.x, t.y, s.color, 2.5); fx.spray(t.x, t.y, '#ffb35a', 34, 420); fx.kick(18); audio.play('boom');
-                foesIn(t.x, t.y, 200, e => { hit(e, power, { knock: 90 }); game.applyEffect(e, 'burn', power); });
+                strikeWalls(game, t.x, t.y, 150); foesIn(t.x, t.y, 200, e => { hit(e, power, { knock: 90 }); game.applyEffect(e, 'burn', power); });
             });
         } else {
             fx.burst('shockwave', p.x, p.y, s.color, 0.5, { r: 280 });

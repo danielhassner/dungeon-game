@@ -3,11 +3,16 @@ import { BIOME_DB, BOSSES, ELITES, ENEMY_DB, HAZARD } from '../data/world';
 import { alpha, drawGlow, shade } from '../render/color';
 import { drawFamiliar, drawHazard, drawMotes, drawPhoenix, drawProp, drawRelic, drawRift, drawSky, drawWell, propAt, rootSprite, type Prop } from '../render/fantasy';
 import { drawBarrel, drawChest, drawCorpse, drawFountain, drawHero, drawMerchant, drawMonster, drawShrine, type HeroLook, type Pose } from '../render/sprites';
+import { drawBeam, drawBuilding, drawCrack, drawCrystal, drawFace, drawHouse, drawLantern, drawLens, drawMirror, drawMural, drawPlinth, drawRune, drawString, drawWaystone, drawWeather, kept, seasonTile } from '../render/realm';
+import { RUNES } from '../data/puzzles';
+import { FINALES } from '../data/finales';
+import { seasonOf } from '../data/weather';
+import { trace } from './puzzles';
 import { FLOOR_VARIANTS, TILE_H, TILE_W, tileSet, WALL_VARIANTS } from '../render/tiles';
 import type { Entity } from './entity';
 import type { Game } from './Game';
 import { clamp, COS, isoX, isoY, lerp, SQUASH, TILE, tileHash, WALL_H } from './iso';
-import { DOOR, OPEN_DOOR, type Level } from './Level';
+import { AIR, CRACKED, DOOR, OPEN_DOOR, type Level } from './Level';
 import { Player } from './Player';
 import type { Projectile } from './Projectile';
 import { keyLabel } from './binds';
@@ -84,6 +89,7 @@ export class Renderer {
             drawMotes(c, BIOME_DB[biome].decor, cx, cy, hw, hh, t);
         }
 
+        this.beams(c, t);
         c.globalCompositeOperation = 'lighter';
         for (const i of this.list) if (i.k === 3) { const f = 0.75 + Math.sin(t * 11 + i.ref.seed * 7) * 0.12; drawGlow(c, i.x, i.y - 8, 46, BIOME_DB[level.biomeMap[i.ref.y][i.ref.x]].light, 0.5 * f); }
         g.projectiles.forEach(p => this.projectile(c, p));
@@ -91,7 +97,7 @@ export class Renderer {
         for (const s of fx.sparks) { const a = Math.min(1, s.life / s.max * 1.6), sx = isoX(s.x, s.y), sy = isoY(s.x, s.y) - s.z; if (!s.glow) continue; drawGlow(c, sx, sy, s.size * 2.6, s.color, a); }
         c.globalCompositeOperation = 'source-over';
         for (const s of fx.sparks) if (!s.glow) { c.globalAlpha = Math.min(1, s.life / s.max * 1.6); c.fillStyle = s.color; c.fillRect(isoX(s.x, s.y) - s.size / 2, isoY(s.x, s.y) - s.z, s.size * 1.4, s.size * 1.4); }
-        c.globalAlpha = 1;
+        c.globalAlpha = 1; drawWeather(c, level.weather, cx, cy, hw, hh, t, g.sky.flash);
         if (!g.photo) this.overlay(c, t, seen);
         c.restore();
     }
@@ -106,7 +112,7 @@ export class Renderer {
         let l = this.props.get(level); if (l) return l;
         const busy = new Set(level.entities.filter(e => e.type !== 'enemy').map(e => Math.floor(e.y / TILE) * level.width + Math.floor(e.x / TILE))); l = [];
         for (let y = 0; y < level.height; y++) for (let x = 0; x < level.width; x++) {
-            const i = y * level.width + x; if (level.tiles[y][x] !== 0 || level.hazard[i] || busy.has(i)) { l.push(null); continue; }
+            const i = y * level.width + x; if (level.tiles[y][x] !== 0 || level.hazard[i] || busy.has(i) || (level.town && level.biomeMap[y][x] !== 'haven')) { l.push(null); continue; }
             const n = level.solid(x, y - 1), w = level.solid(x - 1, y), p = propAt(BIOME_DB[level.biomeMap[y][x]].decor, x, y, n || w);
             l.push(p && { ...p, gx: x, gy: y, x: (x + (w ? 0.27 : 0.25 + tileHash(x, y, 31) * 0.5)) * TILE, y: (y + (n ? 0.27 : 0.25 + tileHash(x, y, 32) * 0.5)) * TILE });
         }
@@ -115,6 +121,13 @@ export class Renderer {
     private pet(c: CanvasRenderingContext2D, i: Item, t: number) {
         const f = i.ref; c.save(); c.translate(i.x, i.y); this.shadow(c, 0, 0, 9); c.translate(0, -f.z - (f.id === 'cat' ? 9 : 0) - Math.sin(clamp(f.leap / 0.3, 0, 1) * Math.PI) * 30); drawFamiliar(c, f.id, t, f.face); c.restore();
         this.lights.push([i.x, i.y - f.z, f.id === 'wisp' ? 230 : 100, ({ wisp: '#ffd98a', drake: '#ff9a4a', fairy: '#8dffc8', jelly: '#7fe6ff' } as Record<string, string>)[f.id] || '#c4b3ff', 0.75]);
+    }
+    /** Light from every lens you can see, off the mirrors and on. */
+    private beams(c: CanvasRenderingContext2D, t: number) {
+        const { level } = this.game;
+        // Strings of little lights between the lantern posts.
+        if (level.town) for (const e of level.entities) if (e.type === 'lantern' && e.next) drawString(c, isoX(e.x, e.y), isoY(e.x, e.y) - 82, isoX(e.next.x, e.next.y), isoY(e.next.x, e.next.y) - 82, t, e.seed);
+        for (const e of level.entities) if (e.type === 'lens' && !e.dead && level.fogAt(e.x, e.y)) { const b = trace(level, e), seen = b.points.filter((p, i) => !i || level.fogAt(p.x, p.y) || level.isWall(p.x, p.y)); drawBeam(c, seen.map(p => ({ x: isoX(p.x, p.y), y: isoY(p.x, p.y) - 34 })), t, b.hit); }
     }
     /** The long stare of the Dreaming Eye. */
     private gazes(c: CanvasRenderingContext2D, t: number) {
@@ -126,7 +139,8 @@ export class Renderer {
 
     // ── Ground ─────────────────────────────────────────────────────────────
     private floors(c: CanvasRenderingContext2D, seen: (x: number, y: number, m?: number) => boolean, dt: number, t: number) {
-        const { level } = this.game, k = 1 - Math.exp(-dt * 8), W = level.width, grows = this.growth(level), dark = this.game.allTwists.includes('lightsout');
+        const { level } = this.game, k = 1 - Math.exp(-dt * 8), W = level.width, grows = this.growth(level), dark = this.game.allTwists.includes('lightsout'), season = level.town || this.game.trial ? '' : seasonOf(level.depth).id;
+        const back = (x: number, y: number) => level.solid(x, y) && level.tiles[y]?.[x] !== AIR && level.tiles[y]?.[x] !== 6;
         for (let y = 0; y < level.height; y++) for (let x = 0; x < W; x++) {
             const f = level.fog[y][x], i = y * W + x, want = f === 2 ? 1 : f === 1 ? 0.78 : 0;
             if (!f && !level.vis[i]) continue;
@@ -136,7 +150,7 @@ export class Renderer {
             const tile = level.tiles[y][x], hz = level.hazard[i];
             // Rock hangs down wherever nothing is known to stand in front.
             if (this.fancy && !level.fog[y + 1]?.[x + 1] && !(level.fog[y][x + 1] && level.fog[y + 1]?.[x])) { c.globalAlpha = v; c.drawImage(rootSprite(level.biomeMap[y][x], (x * 7 + y * 3) % 3), sx - 47, sy + TILE_H / 2 - 1, 94, 120); }
-            if (tile === 1 || tile === DOOR) { this.list.push({ d: (x + y + 1) * TILE, k: 0, x: sx, y: sy, ref: { x, y, v, door: tile === DOOR } }); continue; }
+            if (tile === 1 || tile === DOOR || tile === CRACKED) { this.list.push({ d: (x + y + 1) * TILE, k: 0, x: sx, y: sy, ref: { x, y, v, door: tile === DOOR, crack: tile === CRACKED } }); continue; }
             const set = tileSet(level.biomeMap[y][x]);
             c.globalAlpha = v;
             if (hz) {
@@ -152,9 +166,9 @@ export class Renderer {
                 continue;
             }
             const p = grows[i]; if (p) { const px = isoX(p.x, p.y), py = isoY(p.x, p.y); this.list.push({ d: p.x + p.y, k: 4, x: px, y: py, ref: { p, v } }); if (f === 2 && p.glow && !(dark && p.kind === 'candles')) this.lights.push([px, py - 14, p.r!, p.glow, 0.6]); }
-            c.drawImage(set.floors[floorVariant(x, y)], sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H);
+            c.drawImage(set.floors[floorVariant(x, y)], sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H); if (season) c.drawImage(seasonTile(season, level.weather, x, y), sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H);
             // Contact shadow where a wall stands behind this tile.
-            const n = level.solid(x, y - 1), w = level.solid(x - 1, y);
+            const n = back(x, y - 1), w = back(x - 1, y);
             if (n || w) { c.save(); c.translate(sx, sy); this.iso(c); c.fillStyle = 'rgba(0,0,0,0.3)'; if (n) c.fillRect(0, 0, TILE, 15); if (w) c.fillRect(0, 0, 15, TILE); c.restore(); }
             if (tile === OPEN_DOOR) { c.save(); c.translate(sx, sy); this.iso(c); c.strokeStyle = '#c5a059'; c.lineWidth = 4; c.strokeRect(3, 3, 58, 58); c.restore(); }
             if (f === 2 && BIOME_DB[level.biomeMap[y][x]].decor === 'lava' && floorVariant(x, y) >= PLAIN) this.lights.push([sx, sy + 32, 95 + Math.sin(t * 2 + x) * 10, '#ff5a1f', 0.55]);
@@ -215,7 +229,7 @@ export class Renderer {
     // ── Sorted scene ───────────────────────────────────────────────────────
     private collect(seen: (x: number, y: number, m?: number) => boolean) {
         const { game: g } = this, { level } = g, L = this.list;
-        const add = (o: any, k: number) => { const x = isoX(o.x, o.y), y = isoY(o.x, o.y); if (seen(x, y, 90)) L.push({ d: o.x + o.y, k, x, y, ref: o }); };
+        const add = (o: any, k: number) => { const x = isoX(o.x, o.y), y = isoY(o.x, o.y), big = o.w && k === 1; if (seen(x, y, big ? 280 : 90)) L.push({ d: big ? (o.tx + o.ty + (o.w + o.h) / 2) * TILE : o.x + o.y, k, x, y, ref: o }); };
         for (const e of level.entities) if (!e.dead && !e.type.startsWith('stairs') && level.fogAt(e.x, e.y) === 2) add(e, 1);
         for (const p of g.roster) if (p === g.player || level.fogAt(p.x, p.y) === 2) add(p, 2);
         if (g.pet) add(g.pet, 5);
@@ -227,11 +241,12 @@ export class Renderer {
         if (d <= pd || dx >= 95 || dy <= -10 || dy >= 125) return 1;
         return lerp(0.24, 1, Math.max(clamp((dx - 45) / 50, 0, 1), clamp((dy - 80) / 45, 0, 1)));
     }
-    private wall(c: CanvasRenderingContext2D, i: Item, pd: number, px: number, py: number) {
-        const { x, y, v, door } = i.ref, { level } = this.game, set = tileSet(level.biomeMap[y][x]);
+    private wall(c: CanvasRenderingContext2D, i: Item, pd: number, px: number, py: number, t = this.t) {
+        const { x, y, v, door, crack } = i.ref, { level } = this.game, set = tileSet(level.biomeMap[y][x]);
         // Walls between you and the camera turn see-through.
         c.globalAlpha = v * this.cover(i.x, i.y, i.d, pd, px, py);
         c.drawImage(set.walls[Math.floor(tileHash(x, y, 4) * WALL_VARIANTS)], i.x - TILE_W / 2, i.y - WALL_H - 0.75, TILE_W, TILE_H + WALL_H);
+        if (crack) { c.save(); c.translate(i.x, i.y - WALL_H); drawCrack(c, t, WALL_H); c.restore(); this.lights.push([i.x, i.y + 14, 120, '#ffd98a', 0.5]); }
         if (door) {
             c.save(); c.translate(i.x, i.y - WALL_H); c.transform(COS, COS * SQUASH, 0, 1, -TILE * COS, TILE * COS * SQUASH);
             c.fillStyle = '#3a2414'; c.fillRect(8, 8, 48, WALL_H - 8); for (let k = 0; k < 4; k++) { c.fillStyle = k % 2 ? '#6b4526' : '#7a5230'; c.fillRect(10 + k * 11, 10, 10.4, WALL_H - 10); } c.fillStyle = '#c5a059'; c.fillRect(8, 18, 48, 4); c.fillRect(8, 44, 48, 4); c.fillRect(26, 27, 13, 14); c.fillStyle = '#1a1010'; c.beginPath(); c.arc(32.5, 32, 2.6, 0, 7); c.fill(); c.fillRect(31.4, 32, 2.4, 6); c.restore();
@@ -255,6 +270,26 @@ export class Renderer {
             case 'chest': this.shadow(c, 0, 0, 24); if (e.isCorpse) { if (e.isSpecial) drawChest(c, true, true); else drawCorpse(c); } else drawChest(c, !!e.isSpecial, !!e.opened); if (e.inventory!.length && !e.isCorpse) this.lights.push([x, y - 14, 70, e.isSpecial ? '#d49bff' : '#ffd075', 0.6]); break;
             case 'npc': this.shadow(c, 0, 0, 20); if (g.player.x - g.player.y < e.x - e.y) c.scale(-1, 1); drawMerchant(c, t, !!e.god); this.lights.push([x, y - 22, 150, '#ffd98a', 0.8]); break;
             case 'recruitable_npc': { this.shadow(c, 0, 0, 18); drawHero(c, this.pose(e, t, e.color), { role: e.role, armor: '#7b6248', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#b4b8c0', helm: false }, 0, false, false); this.lights.push([x, y - 20, 110, '#bfe0ff', 0.6]); break; }
+            case 'folk': {
+                this.shadow(c, 0, 0, 17); const role = e.role || '', face = e.face < 0; if (face) c.scale(-1, 1); drawHero(c, { t: t + (e.seed || 0), walk: e.walk || 0, moving: !!e.moving, swing: 0, wind: 0, color: e.color, flash: false, boss: false }, { role, armor: shade(e.color, 0.7), weapon: 'fist', weaponColor: '#b4b8c0', helm: false }, 0, false, face);
+                this.lights.push([x, y - 20, e.lost ? 150 : 80, '#ffe0b0', e.lost ? 0.8 : 0.4]); break;
+            }
+            case 'rune': drawRune(c, t, e.rune, !!e.lit); if (e.lit) this.lights.push([x, y - 26, 130, RUNES[e.rune].color, 0.9]); break;
+            case 'mural': this.shadow(c, 0, 0, 30); drawMural(c, t); this.lights.push([x, y - 30, 130, '#ffcf9a', 0.75]); break;
+            case 'lens': drawLens(c, t, e.dir); this.lights.push([x, y - 30, 150, '#ffe9a8', 0.9]); break;
+            case 'mirror': drawMirror(c, t, e.lean, e.spin === undefined ? 9 : g.time - e.spin, !!e.done); this.lights.push([x, y - 30, 100, '#cfe8ff', 0.7]); break;
+            case 'crystal': drawCrystal(c, t, !!e.done); this.lights.push([x, y - 30, e.done ? 230 : 95, e.done ? '#8dffe6' : '#b0a4e8', 0.8]); break;
+            case 'face': this.shadow(c, 0, 0, 34); drawFace(c, t, !e.used); if (!e.used) this.lights.push([x, y - 40, 150, '#ff9a4a', 0.75]); break;
+            case 'waystone': this.shadow(c, 0, 0, 30); drawWaystone(c, t); this.lights.push([x, y - 40, 210, '#ffd98a', 0.95]); break;
+            case 'lantern': drawLantern(c, t, e.seed); this.lights.push([x, y - 30, 210, ['#ffb35a', '#ff8ab0', '#8fd0ff', '#ffe48a'][e.seed % 4], 0.6]); break;
+            case 'statue': c.drawImage(kept(`statue:${e.role}`, 90, 130, 45, 112, 0, 1e9, k => { drawPlinth(k); k.translate(0, -22); k.filter = 'grayscale(1) brightness(1.5) contrast(0.85)'; drawHero(k, { t: 0, walk: 0, moving: false, swing: 0, wind: 0, color: '#c9c3d6', flash: false, boss: false }, { role: e.role, armor: '#a8a2b8', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#d8d2e2', helm: false }, 0, false, false); k.filter = 'none'; }), -45, -112, 90, 130); this.lights.push([x, y - 40, 110, e.color, 0.7]); break;
+            case 'building': case 'house': {
+                // Drawn from its top corner. Turns see-through while you stand behind it.
+                const bx = (e.tx - e.ty) * TILE * COS - x, by = (e.tx + e.ty) * TILE * COS * SQUASH - y, W = (e.w + e.h) * TILE * COS + 90, top = 215, H = (e.w + e.h) * TILE * COS * SQUASH + top + 40, ox = e.h * TILE * COS + 45, id = e.type === 'house' ? `house${e.look}` : e.id;
+                const pic = kept(`town:${id}`, W, H, ox, top, t, ['hearth', 'riftgate'].includes(e.id) ? 0.06 : 0.18 + (id.charCodeAt(id.length - 1) % 7) * 0.02, k => e.type === 'house' ? drawHouse(k, e.look, t) : drawBuilding(k, e.id, e.w, e.h, t));
+                const p = g.player, behind = p.x + p.y < (e.tx + e.ty + (e.w + e.h) / 2) * TILE, dx = Math.abs(isoX(p.x, p.y) - x - bx - (e.w - e.h) * TILE * COS / 2), dy = isoY(p.x, p.y) - y - by; if (behind && dx < W / 2 - 40 && dy > -150 && dy < 60) c.globalAlpha = 0.42;
+                c.drawImage(pic, bx - ox, by - top, W, H); c.globalAlpha = 1; const col = ({ hearth: '#ff9a3a', riftgate: '#b9a4ff', tree: '#ffb3e2', garden: '#c8ffb0', library: '#ffb3e6' } as Record<string, string>)[e.id] || '#ffd98a'; this.lights.push([x, y - 20, e.id === 'hearth' ? 430 : 250, col, 0.85], [x + bx * 0.5, y + by * 0.5 - 50, 230, col, 0.5]); break;
+            }
             case 'well': this.shadow(c, 0, 0, 32); drawWell(c, t, !!e.used); if (!e.used) this.lights.push([x, y - 22, 150, '#9fb4ff', 0.85]); break;
             case 'rift': case 'rift-home': { const col = e.secret ? '#ff7ad0' : e.type === 'rift' ? '#a58aff' : '#8fffd0'; this.shadow(c, 0, 0, 20); drawRift(c, t + e.x, col); this.lights.push([x, y - 40, 260, col, 1]); break; }
             case 'relic': this.shadow(c, 0, 0, 12); drawRelic(c, t); this.lights.push([x, y - 24, 170, '#ffe48a', 1]); break;
@@ -319,6 +354,7 @@ export class Renderer {
         const swinging = p.swingTime > 0, w = weaponClass(p.equipment.weapon), k = swinging ? 1 - p.swingTime / p.swingMax : 0;
         const melee = !['bow', 'staff'].includes(w.kind), thrust = w.kind === 'spear' || w.kind === 'dagger';
         const wa = p.swingAngle + (swinging && melee && !thrust ? (k - 0.5) * w.arc * 2.2 * p.swingDir : 0), aim = Math.atan2(isoY(Math.cos(wa), Math.sin(wa)), isoX(Math.cos(wa), Math.sin(wa)));
+        if (p.ascended) { const q = FINALES[p.role]?.color || '#ffe48a'; c.save(); c.globalCompositeOperation = 'lighter'; drawGlow(c, 0, -34, 52, q, 0.3 + Math.sin(t * 2.4) * 0.07); for (let i = 0; i < 4; i++) { const a = t * 1.3 + i * 1.571; drawGlow(c, Math.cos(a) * 24, -52 + Math.sin(a) * 7, 8, q, 0.9); } c.restore(); }
         const s = p.avatarTimer > 0 ? 1.5 : 1; if (s > 1) { c.globalCompositeOperation = 'lighter'; drawGlow(c, 0, -40, 110, '#ffd06a', 0.5 + Math.sin(t * 7) * 0.1); c.globalCompositeOperation = 'source-over'; }
         c.save();
         if (p.etherealTimer > 0) c.globalAlpha = 0.45 + Math.sin(t * 9) * 0.12;
@@ -350,15 +386,15 @@ export class Renderer {
     private sceneLights(t: number) {
         const { projectiles, fx } = this.game;
         for (const p of projectiles) this.lights.push([isoX(p.x, p.y), isoY(p.x, p.y) - 20, 125, p.color === '#fff' ? '#ffffff' : p.color, 0.8]);
-        for (const b of fx.bursts) if (['explosion', 'shockwave', 'heal_burst', 'shield_burst', 'level', 'cone', 'line_fissure', 'zap', 'meteor', 'phoenix', 'pillar', 'rise', 'ult', 'starfall'].includes(b.type)) this.lights.push([isoX(b.x, b.y), isoY(b.x, b.y) - 10, (b.r || 130) * 1.7, b.color, b.life / b.max]);
+        for (const b of fx.bursts) if (['explosion', 'shockwave', 'heal_burst', 'shield_burst', 'level', 'cone', 'line_fissure', 'zap', 'meteor', 'phoenix', 'pillar', 'rise', 'ult', 'starfall', 'bolt'].includes(b.type)) this.lights.push([isoX(b.x, b.y), isoY(b.x, b.y) - 10, (b.r || 130) * 1.7, b.color, b.life / b.max]);
         void t;
     }
     /** Multiplies the scene by a low-resolution light map, so darkness really is dark. */
     private applyLight(cx: number, cy: number, hw: number, hh: number, dt: number) {
         const { lctx: l, light, game: g, ctx: c } = this, b = g.level.biomeAt(g.player.x, g.player.y).light;
-        const want = [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12), k = 1 - Math.exp(-dt * 2);
+        const want = [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12 + (({ aurora: [2, 20, 18], heat: [22, 11, 0], embers: [18, 6, 0], snow: [16, 18, 24], storm: [-9, -7, 0], fog: [10, 11, 15], petals: [13, 6, 11], clear: [6, 7, 12] } as Record<string, number[]>)[g.level.weather]?.[i] || 0) + (g.level.town ? [62, 48, 58][i] : 0)), k = 1 - Math.exp(-dt * 2), fl = g.sky.flash * 120;
         this.ambient = this.ambient.map((v, i) => v + (want[i] - v) * k);
-        l.globalCompositeOperation = 'source-over'; l.globalAlpha = 1; l.fillStyle = `rgb(${this.ambient.map(v => v | 0).join()})`; l.fillRect(0, 0, light.width, light.height);
+        l.globalCompositeOperation = 'source-over'; l.globalAlpha = 1; l.fillStyle = `rgb(${this.ambient.map(v => Math.min(255, v + fl) | 0).join()})`; l.fillRect(0, 0, light.width, light.height);
         l.globalCompositeOperation = 'lighter'; const s = light.width / (hw * 2);
         for (const [x, y, r, col, a] of this.lights) { const sx = (x - cx + hw) * s, sy = (y - cy + hh) * s, sr = r * s; if (sx < -sr || sy < -sr || sx > light.width + sr || sy > light.height + sr) continue; drawGlow(l, sx, sy, sr, col, Math.min(1, a)); }
         c.globalCompositeOperation = 'multiply'; c.imageSmoothingEnabled = true; c.drawImage(light, cx - hw - 0.5, cy - hh - 0.5, hw * 2 + 1, hh * 2 + 1); c.globalCompositeOperation = 'source-over';
@@ -407,6 +443,8 @@ export class Renderer {
                 case 'fall': { const h = (1 - k) * 260; c.strokeStyle = alpha(col, 0.7); c.lineWidth = 5; c.beginPath(); c.moveTo(h * 0.2, -h); c.lineTo(h * 0.2 + 13, -h - 58); c.stroke(); drawGlow(c, h * 0.2, -h, 24, col); break; }
                 case 'zap': case 'drain': case 'chain': { const ex = isoX(Math.cos(b.angle!) * r, Math.sin(b.angle!) * r), ey = isoY(Math.cos(b.angle!) * r, Math.sin(b.angle!) * r); c.globalAlpha = fade; if (b.type === 'chain') { c.globalCompositeOperation = 'source-over'; c.strokeStyle = '#c3c7d2'; c.lineWidth = 2.4; for (let i = 0; i < r / 11; i++) { const q = i / (r / 11); c.beginPath(); c.ellipse(ex * q, -26 + ey * q, i % 2 ? 6 : 3, 4, 0, 0, 7); c.stroke(); } } else for (const [w, s] of [[6, col], [2, '#fff']] as const) { c.strokeStyle = s; c.lineWidth = w; c.beginPath(); c.moveTo(0, -26); for (let i = 1; i < 7; i++) c.lineTo(ex * i / 7 + (Math.random() - 0.5) * 18, -26 + ey * i / 7 + (Math.random() - 0.5) * 18); c.lineTo(ex, ey - 26); c.stroke(); } break; }
                 case 'starfall': { const h = (1 - k) * 520, sx = h * 0.4; const g = c.createLinearGradient(sx, -h, sx + 90, -h - 220); g.addColorStop(0, alpha(col, 0.9)); g.addColorStop(1, alpha(col, 0)); c.strokeStyle = g; c.lineWidth = 9; c.lineCap = 'round'; c.beginPath(); c.moveTo(sx, -h); c.lineTo(sx + 90, -h - 220); c.stroke(); c.translate(sx, -h); drawGlow(c, 0, 0, 46, col); c.rotate(t * 8); c.fillStyle = '#fff'; c.beginPath(); for (let i = 0; i < 10; i++) { const q = i % 2 ? 6 : 16; c.lineTo(Math.cos(i * 0.628) * q, Math.sin(i * 0.628) * q); } c.closePath(); c.fill(); break; }
+                case 'bolt': { let bx = Math.sin(b.x) * 90, by = -640; c.lineCap = 'round'; const pts: number[][] = [[bx, by]]; for (let i = 1; i < 11; i++) { by += 64; bx = bx * 0.72 + (tileHash(i, Math.floor(b.x + b.life * 30), 5) - 0.5) * 78; pts.push([bx, by]); } pts.push([0, 0]); for (const [w, s] of [[20, alpha(col, 0.35)], [9, alpha(col, 0.8)], [3.4, '#ffffff']] as const) { c.globalAlpha = fade; c.strokeStyle = s; c.lineWidth = w; c.beginPath(); pts.forEach(p => c.lineTo(p[0], p[1])); c.stroke(); } drawGlow(c, 0, -10, 150, col, fade); break; }
+                case 'toss': { const u = Math.cos(b.angle!) * r * k, v = Math.sin(b.angle!) * r * k, h = 28 + Math.sin(k * Math.PI) * 130, sx = isoX(u, v), sy = isoY(u, v) - h; drawGlow(c, sx, sy, 40, col); c.translate(sx, sy); c.rotate(t * 14); c.fillStyle = '#fff'; c.fillRect(-4, -8, 8, 15); c.fillStyle = col; c.fillRect(-6, -2, 12, 9); break; }
                 case 'rise': { const g = c.createLinearGradient(0, -120, 0, 0); g.addColorStop(0, alpha(col, 0)); g.addColorStop(1, alpha(col, 0.75 * fade)); c.fillStyle = g; c.fillRect(-20, -120, 40, 120); this.iso(c); c.rotate(t * 2); c.globalAlpha = fade; c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, 40, 0, 7); c.stroke(); c.beginPath(); for (let i = 0; i < 6; i++) c.lineTo(Math.cos(i * 2.51) * 40, Math.sin(i * 2.51) * 40); c.stroke(); break; }
                 case 'phoenix': c.translate(0, -40 - k * 190); c.globalAlpha = Math.min(1, fade * 2); c.rotate(-Math.PI / 2); drawPhoenix(c, t, 1.6 + k * 1.5); break;
                 case 'ult': { drawGlow(c, 0, -30, 320 * (0.3 + k), col, fade * 0.8); c.translate(0, -30); c.fillStyle = alpha(col, 0.35 * fade); for (let i = 0; i < 12; i++) { const a = i * 0.5236 + k * 0.9, l = 420 * Math.sqrt(k); c.beginPath(); c.moveTo(Math.cos(a) * 20, Math.sin(a) * 14); c.lineTo(Math.cos(a - 0.05) * l, Math.sin(a - 0.05) * l * 0.7); c.lineTo(Math.cos(a + 0.05) * l, Math.sin(a + 0.05) * l * 0.7); c.fill(); } break; }
@@ -430,6 +468,10 @@ export class Renderer {
         const g = this.game, { level } = g;
         const label = (s: string, x: number, y: number, col: string, size: number, a = 1) => { c.globalAlpha = a; c.font = `${size}px ${FONT}`; c.textAlign = 'center'; c.lineWidth = size / 5; c.lineJoin = 'round'; c.strokeStyle = 'rgba(8,5,12,0.9)'; c.strokeText(s, x, y); c.fillStyle = col; c.fillText(s, x, y); c.globalAlpha = 1; };
         const bar = (x: number, y: number, w: number, f: number, col: string, h = 5) => { c.fillStyle = 'rgba(8,5,12,0.85)'; c.fillRect(x - w / 2 - 1.5, y - 1.5, w + 3, h + 3); c.fillStyle = col; c.fillRect(x - w / 2, y, w * clamp(f, 0, 1), h); c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(x - w / 2, y, w * clamp(f, 0, 1), 1.4); };
+        const bubble = (say: string, time: number, x: number, y: number) => {
+                c.font = `14px ${FONT}`; const lines: string[] = []; let line = ''; for (const w of say.split(' ')) { if (c.measureText(line + w).width > 190) { lines.push(line.trim()); line = ''; } line += `${w} `; } lines.push(line.trim());
+                const w = Math.max(...lines.map(l => c.measureText(l).width)) + 22, h = lines.length * 17 + 13, by = y - 106 - h; c.globalAlpha = Math.min(1, time * 2.5, (4.2 - time) * 6 + 0.1); c.fillStyle = 'rgba(247,238,215,0.96)'; c.strokeStyle = '#5a3f22'; c.lineWidth = 1.6; c.beginPath(); c.roundRect(x - w / 2, by, w, h, 9); c.fill(); c.stroke(); c.beginPath(); c.moveTo(x - 6, by + h - 1); c.lineTo(x + 1, by + h + 9); c.lineTo(x + 7, by + h - 1); c.fill(); c.fillStyle = '#2c1c10'; c.textAlign = 'center'; lines.forEach((l, i) => c.fillText(l, x, by + 20 + i * 17)); c.globalAlpha = 1;
+        };
         for (const e of level.entities) {
             if (e.dead || e.disguised || level.fogAt(e.x, e.y) !== 2) continue;
             const x = isoX(e.x, e.y), y = isoY(e.x, e.y); if (!seen(x, y)) continue;
@@ -439,6 +481,7 @@ export class Renderer {
                 if (e.boss === undefined && (e.hp! < e.maxHp! || e.elite)) bar(x, top, 46 * Math.min(s, 1.5), e.hp! / e.maxHp!, e.type === 'enchanted_ally' ? '#5fe08a' : e.elite ? ELITES[e.elite].color : '#e8433f');
             } else if (e.type === 'mirror_image') bar(x, top, 40, e.hp! / e.maxHp!, '#a29bfe');
             else if (e.type === 'recruitable_npc') { label(e.name, x, top - 8, '#bfe0ff', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffe27a', 25); }
+            else if (e.type === 'folk') { if (e.lost) { label(e.name, x, top - 8, '#ffe0b0', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffd98a', 25); } else if (Math.hypot(e.x - g.player.x, e.y - g.player.y) < 230) label(e.name, x, top - 4, '#ffe9c8', 12, 0.9); if (e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y); }
             else if (e.type === 'npc') { label(e.name, x, top - 12, '#ffe9a8', 14); if (g.quest?.completed) label('?', x, top - 29 + Math.sin(t * 4) * 3, '#ffe27a', 27); }
         }
         for (const p of g.roster) if (p !== g.player && level.fogAt(p.x, p.y) === 2) { const x = isoX(p.x, p.y), y = isoY(p.x, p.y) - 80; label(p.name.split(' ')[0], x, y - 5, p.downed ? '#ff8a8a' : '#cfeaff', 13); if (!p.downed) bar(x, y, 40, p.hp / p.maxHp, '#5fe08a', 4); }
@@ -447,10 +490,7 @@ export class Renderer {
             const x = isoX(p.x, p.y), y = isoY(p.x, p.y);
             if (p === g.second) { c.strokeStyle = '#7dffb0'; c.lineWidth = 2.4; c.beginPath(); c.ellipse(x, y, 23, 12, 0, 0, 7); c.stroke(); label('P2', x, y + 26, '#7dffb0', 14); }
             else if (p !== g.player && p.order === 'hold') label('⚓', x, y + 25, '#cfeaff', 15);
-            if (p.sayTimer > 0 && p.say && level.fogAt(p.x, p.y) === 2) {
-                c.font = `14px ${FONT}`; const lines: string[] = []; let line = ''; for (const w of p.say.split(' ')) { if (c.measureText(line + w).width > 190) { lines.push(line.trim()); line = ''; } line += `${w} `; } lines.push(line.trim());
-                const w = Math.max(...lines.map(l => c.measureText(l).width)) + 22, h = lines.length * 17 + 13, by = y - 106 - h; c.globalAlpha = Math.min(1, p.sayTimer * 2.5, (4.2 - p.sayTimer) * 6 + 0.1); c.fillStyle = 'rgba(247,238,215,0.96)'; c.strokeStyle = '#5a3f22'; c.lineWidth = 1.6; c.beginPath(); c.roundRect(x - w / 2, by, w, h, 9); c.fill(); c.stroke(); c.beginPath(); c.moveTo(x - 6, by + h - 1); c.lineTo(x + 1, by + h + 9); c.lineTo(x + 7, by + h - 1); c.fill(); c.fillStyle = '#2c1c10'; c.textAlign = 'center'; lines.forEach((l, i) => c.fillText(l, x, by + 20 + i * 17)); c.globalAlpha = 1;
-            }
+            if (p.sayTimer > 0 && p.say && level.fogAt(p.x, p.y) === 2) bubble(p.say, p.sayTimer, x, y);
         }
         for (const f of g.fx.texts) { const k = f.life / f.max, pop = k > 0.82 ? 1 + (k - 0.82) * 3.4 : 1; label(f.text, isoX(f.x, f.y), isoY(f.x, f.y) - f.z, f.color, f.size * pop, Math.min(1, k * 2.4)); }
         const pr = g.prompt;

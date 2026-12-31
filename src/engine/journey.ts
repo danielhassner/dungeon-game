@@ -1,5 +1,5 @@
 import { FAMILIARS, TWISTS } from '../data/classes';
-import { BOONS, boonById, SETS } from '../data/powers';
+import { bagText, BOONS, boonById, SETS } from '../data/powers';
 import { ITEM_POOL, getRandomLoot, legendaryDrop, lootMood } from '../data/items';
 import { REACTIONS, STORIES, type Chapter } from '../data/stories';
 import { BIOME_DB, ENEMY_DB, floorHp, HAZARD } from '../data/world';
@@ -10,7 +10,8 @@ import { pick, TILE } from './iso';
 import { Level } from './Level';
 import type { Player } from './Player';
 import { star, zap } from './powers';
-import { profile } from './profile';
+import { profile, saveProfile } from './profile';
+import { FINALES } from '../data/finales';
 import { rnd } from './rng';
 
 /** The things that happen between fights: boons, rifts, wells, familiars, and the stories of your companions. */
@@ -32,7 +33,7 @@ export function takeBoon(g: Game, id: string) {
 }
 
 // ── Rift trials ────────────────────────────────────────────────────────────
-export interface Trial { wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; }
+export interface Trial { wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; /** Whose last battle this is. */ hero?: Player; half?: boolean; }
 const REALMS = ['astral', 'garden', 'void', 'frozen', 'magma', 'golden'];
 
 export function openRift(g: Game, e: Entity) {
@@ -42,11 +43,21 @@ export function openRift(g: Game, e: Entity) {
     e.dead = true; g.moveTo(arena, arena.spawnX, arena.spawnY); arena.fog.forEach(r => r.fill(2)); arena.vis.fill(1);
     audio.play('portal'); g.ui.toast(secret ? 'Something is looking at you' : 'Rift trial', 'big', secret ? 'Do not blink' : `${BIOME_DB[arena.biomeMap[14][14]].name} · survive three waves`);
 }
+/** The last page of a companion's story, in a place of its own. */
+export const canFinish = (c: Player) => c.bond >= 3 && !c.ascended && !!FINALES[c.role];
+export function openFinale(g: Game, c: Player) {
+    if (!canFinish(c) || !g.isSafe()) return false; const f = FINALES[c.role]; g.save();
+    const arena = Level.arena(g.currentDepth + 1, f.biome); g.trial = { wave: 0, waves: 1, home: g.level, x: g.player.x, y: g.player.y, secret: false, rest: 2.6, done: false, hero: c };
+    g.moveTo(arena, arena.spawnX, arena.spawnY); arena.fog.forEach(r => r.fill(2)); arena.vis.fill(1); g.roster.forEach(o => { o.heal(o.maxHp); if (o.downed) g.revive(o); });
+    audio.play('portal'); g.ui.toast(f.place, 'big', `${c.name}’s last page`); c.say = f.arrive; c.sayTimer = 4.2; return true;
+}
 export function updateTrial(g: Game, t: Trial, dt: number) {
+    if (t.hero && !t.half && g.foes[0] && g.foes[0].hp! < g.foes[0].maxHp! * 0.5) { t.half = true; const f = FINALES[t.hero.role]; if (t.hero.downed) g.revive(t.hero); t.hero.say = f.half; t.hero.sayTimer = 4.2; t.hero.ult = 100; t.hero.powerTimer = 10; t.hero.hasteTimer = 10; g.fx.burst('ult', t.hero.x, t.hero.y, f.color, 1.2); audio.play('ult'); g.ui.toast(t.hero.name, 'ult', 'remembers who they are'); }
     if (t.done || g.foes.length) return;
     if ((t.rest -= dt) > 0) return;
-    if (t.secret ? t.wave >= 1 : t.wave >= t.waves) { finish(g, t); return; }
+    if (t.secret || t.hero ? t.wave >= 1 : t.wave >= t.waves) { finish(g, t); return; }
     t.wave++; t.rest = 1.4;
+    if (t.hero) { g.level.spawnSecretBoss(FINALES[t.hero.role].boss, 1.25); return; }
     if (t.secret) { g.level.spawnSecretBoss(); return; }
     const n = 3 + t.wave * 2 + Math.floor(g.currentDepth / 4), pool = [...BIOME_DB[g.level.biomeMap[14][14]].enemyPool, 'Skeleton', 'Star Jelly', 'Wraith'];
     g.ui.toast(`Wave ${t.wave} of ${t.waves}`);
@@ -58,6 +69,13 @@ export function updateTrial(g: Game, t: Trial, dt: number) {
     audio.play('dark');
 }
 function finish(g: Game, t: Trial) {
+    if (t.hero) {
+        const c = t.hero, f = FINALES[c.role]; t.done = true; g.level.bossAlive = false; if (c.downed) g.revive(c); c.ascended = true; c.recalc(); c.heal(c.maxHp, g); c.wingsTimer = 14; c.say = ''; g.count('finales'); g.gainEmbers(20);
+        if (!g.isSandbox && !profile.heroes.includes(c.role)) profile.heroes.push(c.role); audio.play('ult'); audio.play('victory');
+        g.fx.burst('pillar', c.x, c.y, f.color, 1.6); g.fx.burst('level', c.x, c.y, f.color, 1.6); g.fx.spray(c.x, c.y, f.color, 70, 480); g.ui.toast(`${c.name}, ${f.title}`, 'big', bagText(f.gift)); g.log(`${c.name} is now ${f.title}.`);
+        g.drop(g.level.spawnX, g.level.spawnY, legendaryDrop(g.currentDepth + 1), 60); g.level.entities.push({ x: g.level.spawnX, y: g.level.spawnY, type: 'rift-home', dead: false }); g.pendingBoons++; saveProfile();
+        g.fx.after(1.6, () => { const at = { x: g.player.x, y: g.player.y, type: 'relic' as const, dead: false }; g.ui.openChoice(at, f.title.toUpperCase(), f.won, [{ label: 'Stay a moment', run: () => 0 }]); }); return;
+    }
     t.done = true; g.level.bossAlive = false; g.count('rifts'); g.gainEmbers(t.secret ? 25 : 8); audio.play('victory'); g.ui.toast(t.secret ? 'The Eye is closed' : 'Trial complete', 'big', 'A gift, and the way home');
     const { spawnX: x, spawnY: y } = g.level; g.drop(x, y, legendaryDrop(g.currentDepth), 60); if (t.secret) g.drop(x, y, legendaryDrop(g.currentDepth + 2), 90);
     g.level.entities.push({ x, y, type: 'rift-home', dead: false }); g.pendingBoons++;
@@ -140,7 +158,7 @@ export function storyEvent(g: Game, goal: Chapter['goal'], role?: string) {
 export function finishChapter(g: Game, c: Player) {
     if (!chapterDone(c)) return; c.chapter++; c.storyN = 0; c.bond = Math.min(3, c.bond + 1); c.recalc(); c.heal(c.maxHp, g); audio.play('boon');
     g.fx.burst('level', c.x, c.y, '#ffb3d9', 1.2); g.gainEmbers(3); placeRelics(g);
-    if (c.bond >= 3) { g.ui.toast(`${c.name} is sworn to you`, 'big', 'Their story is complete'); audio.play('ult'); }
+    if (c.bond >= 3) { g.ui.toast(`${c.name} is sworn to you`, 'big', 'One last page is left. Look at your fellowship'); audio.play('ult'); }
 }
 /** Puts whatever a companion is searching for somewhere far from the entrance. */
 export function placeRelics(g: Game) {

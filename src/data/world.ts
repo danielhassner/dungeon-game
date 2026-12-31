@@ -19,8 +19,12 @@ export const BIOME_DB: Record<string, Biome> = {
     'prison': { name: 'Obsidian Prison', floor: '#434350', wall: '#34343f', enemyPool: ['Chain Fiend', 'Shadow Guard'], decor: 'chains', accent: '#8a8a9a', light: '#ff8f6b' },
     'spectral': { name: 'Spectral Plane', floor: '#3f5d73', wall: '#33506a', enemyPool: ['Banshee', 'Phantasm'], decor: 'stars', accent: '#c8f4ff', light: '#8df0ff' },
     'garden': { name: 'Moonlit Garden', floor: '#44604f', wall: '#3d5560', enemyPool: ['Thornling', 'Dream Moth'], decor: 'garden', accent: '#ff9ae0', light: '#b8ffd9' },
-    'astral': { name: 'Astral Sea', floor: '#3a3f7a', wall: '#34366b', enemyPool: ['Star Jelly', 'Astral Sentinel'], decor: 'astral', accent: '#9fc4ff', light: '#a6b4ff' }
+    'astral': { name: 'Astral Sea', floor: '#3a3f7a', wall: '#34366b', enemyPool: ['Star Jelly', 'Astral Sentinel'], decor: 'astral', accent: '#9fc4ff', light: '#a6b4ff' },
+    // The town in the sky. Last in the list, and never rolled for a dungeon floor.
+    'haven': { name: 'Lanternrest', floor: '#5f8a5a', wall: '#6a5a4a', enemyPool: ['Dream Moth'], decor: 'haven', accent: '#ffd98a', light: '#ffd9a0' }
 };
+/** The places a dungeon floor can be made of. */
+export const WILDS = Object.keys(BIOME_DB).filter(k => k !== 'haven');
 
 /** Ground you should not stand on. `none` is 0, so the numbers can be saved as one digit per tile. */
 export const HAZARD = { none: 0, lava: 1, ice: 2, poison: 3, rift: 4 } as const;
@@ -89,8 +93,14 @@ export const BOSSES: BossDef[] = [
     { name: 'Xul\'thaen', title: 'Sovereign of the Void', look: 'reaver', color: '#8a3cff', hp: 15, dmg: 2, spd: 190, size: 2.4, minion: 'Void Reaver', biome: 'void', attacks: ['blink', 'spiral', 'charge', 'rain', 'nova'], intro: '“The dungeon was never forbidden. It was a warning.”' },
     { name: 'Aurelith', title: 'The Star Dragon', look: 'dragon', color: '#7fb4ff', hp: 16, dmg: 2, spd: 165, size: 2.2, minion: 'Star Jelly', biome: 'astral', attacks: ['breath', 'charge', 'rain', 'nova', 'breath'], intro: '“I ate the last sky. Yours looks delicious.”' },
     { name: 'Oneiros', title: 'The Dreaming Eye', look: 'eye', color: '#ff8ae0', hp: 12, dmg: 1.8, spd: 105, size: 2.2, minion: 'Dream Moth', biome: 'garden', attacks: ['gaze', 'spiral', 'blink', 'nova', 'gaze'], intro: '“You are the dream it was having.”' },
+    // The five that only one companion can lead you to.
+    { name: 'Karnoth', title: 'What Broke the Bridge', look: 'ogre', color: '#8a9a6a', hp: 11, dmg: 1.8, spd: 135, size: 2.2, minion: 'Ogre', biome: 'ruins', attacks: ['slam', 'charge', 'rain'], intro: '“LITTLE WALL. FALL DOWN.”' },
+    { name: 'The Lullaby', title: 'Woken Too Soon', look: 'ghost', color: '#9ff0ff', hp: 10, dmg: 1.7, spd: 170, size: 2.2, minion: 'Phantasm', biome: 'spectral', attacks: ['spiral', 'nova', 'blink', 'spiral'], intro: '“...where is the rest of the song?”' },
+    { name: 'The Other One', title: 'A Better Copy', look: 'knight', color: '#6a4d9a', hp: 9.5, dmg: 1.9, spd: 215, size: 1.7, minion: 'Shadow Guard', biome: 'prison', attacks: ['blink', 'charge', 'blink', 'spiral'], intro: '“I kept all the parts of you that worked.”' },
+    { name: 'Old Rot', title: 'The Sitting Tree', look: 'treant', color: '#7a6a3a', hp: 12, dmg: 1.7, spd: 105, size: 2.5, minion: 'Thornling', biome: 'garden', attacks: ['slam', 'summon', 'rain', 'nova'], intro: 'It creaks. It might be a word. It might be “sorry”.' },
+    { name: 'Captain Hale', title: 'Still at the Post', look: 'skeleton', color: '#cfe0ff', hp: 11, dmg: 1.9, spd: 170, size: 1.9, minion: 'Skeleton', biome: 'crypt', attacks: ['charge', 'slam', 'charge', 'summon'], intro: '“You are late, squire. We held anyway.”' },
 ];
-/** Only met inside a rift, never on the stairs. */
+/** Only met inside a rift, never on the stairs. Everything after it belongs to a companion's finale. */
 export const SECRET_BOSS = 5;
 export const isBossDepth = (d: number) => d % BOSS_EVERY === 0;
 /** The first four guard floors 3 to 12. After that the Star Dragon joins the rotation. */

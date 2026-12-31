@@ -10,6 +10,8 @@ export interface Item {
     legend?: string;
     /** Times the merchant has improved it. */
     temper?: number;
+    /** Only made at a workbench: never found, never sold. */
+    crafted?: boolean;
 }
 
 export interface Spell {

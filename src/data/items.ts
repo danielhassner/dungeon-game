@@ -193,7 +193,7 @@ export function legendaryDrop(depth: number): Item {
 /** Random loot worth up to `limit` gold. Better items are favoured the deeper you are. */
 export function getRandomLoot(depth: number, limit: number, count = 1 + Math.floor(rnd() * 2), sandbox = false, bonusAffix = 0): Item[] {
     const items = Object.values(ITEM_POOL).filter(it =>
-        it.type !== 'key' && it.id !== 'start_dagger' && it.price <= limit && (sandbox || (!isSkillTreeBook(it) && foundAt(it) <= depth)));
+        it.type !== 'key' && !it.crafted && it.id !== 'start_dagger' && it.price <= limit && (sandbox || (!isSkillTreeBook(it) && foundAt(it) <= depth)));
     // Pieces of a set you have started turn up more often than chance would have it.
     const wanted = lootMood.sets.length ? items.filter(it => isGear(it) && lootMood.sets.includes(setOf(it.name)!)) : [];
     const out: Item[] = [];

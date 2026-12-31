@@ -4,7 +4,7 @@ import { BTN, type Pad } from '../engine/Pads';
 export class PadMenu {
     private cur: HTMLElement | null = null; private wait = 0;
     private root() {
-        const open = ['#confirm-box', '#boon-screen', '#end-screen', '#controls-panel', '#chronicle-panel', '#sanctum-panel', '#interaction-panel', '#inventory-panel', '#skill-tree-panel', '#party-panel', '#game-menu', '#color-picker-overlay', '#home-view'];
+        const open = ['#confirm-box', '#board-panel', '#boon-screen', '#end-screen', '#controls-panel', '#chronicle-panel', '#sanctum-panel', '#interaction-panel', '#inventory-panel', '#skill-tree-panel', '#party-panel', '#game-menu', '#color-picker-overlay', '#home-view'];
         return open.map(s => document.querySelector<HTMLElement>(s)).find(e => e && !e.hidden && e.getClientRects().length) || null;
     }
     clear() { this.cur?.classList.remove('pad-focus'); this.cur = null; }

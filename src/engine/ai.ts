@@ -64,7 +64,7 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
 
     const def = ENEMY_DB[e.enemyType!] || ENEMY_DB['Skeleton'], el = e.elite ? ELITES[e.elite] : null;
     const dmg = floorDmg(level.depth) * rules.dmg * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1);
-    let spd = def.spd * rules.speed * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1);
+    let spd = def.spd * rules.speed * rules.foeSpeed * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1);
     if (e.rootTimer > 0) spd = 0;
     const sight = level.lineOfSight(e.x, e.y, target.x, target.y), a = to(e, target);
     const reach = 44 + game.radius(e) * 0.7;
@@ -302,7 +302,7 @@ export function updateCompanion(p: Player, dt: number, game: Game, index: number
     if (p.downed) return;
     const c = ROLE_COMBAT[p.role] || { style: 'melee', reach: 95, rate: 0.7, speed: 330 };
     const w = weaponClass(p.equipment.weapon), ranged = c.style !== 'melee' || w.kind === 'bow' || w.kind === 'staff';
-    const reach = ranged ? Math.max(c.reach, 360) : Math.max(60, w.range * 0.8), spd = p.speed(c.speed);
+    const reach = ranged ? Math.max(c.reach, 360) : Math.max(60, w.range * 0.8), spd = p.speed(c.speed, game);
     // Drink a potion before things get desperate.
     if (p.hp < p.maxHp * 0.3) { const i = p.inventory.findIndex(it => it?.id === 'health_potion'); if (i >= 0) { p.useItem(i, game); game.log(`${p.name} drinks a potion.`); } }
 

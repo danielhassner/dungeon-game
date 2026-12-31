@@ -14,6 +14,7 @@ import { drawFamiliar } from './render/fantasy';
 import { weaponClass } from './data/items';
 import { drawHero } from './render/sprites';
 import { chronicle, openSanctum } from './ui/Chronicle';
+import { board } from './ui/Board';
 import { $, button, confirmBox, el, esc } from './ui/dom';
 import { drawHall } from './ui/hall';
 import { PadMenu } from './ui/PadMenu';
@@ -37,7 +38,7 @@ function drawHome() {
     const s = loadSave(), r = loadRecords();
     $('load-btn').hidden = $('quit-btn').hidden = !s;
     if (s) $('save-info').textContent = `${s.hero.name} · level ${s.hero.level} · floor ${s.currentDepth}`;
-    $('records').textContent = [r.depth ? `Deepest floor ${r.depth} · Most kills ${r.kills}${r.victories ? ` · Victories ${r.victories}` : ''}` : '', profile.embers ? `🔥 ${profile.embers} embers` : ''].filter(Boolean).join(' · ');
+    $('records').textContent = [r.depth ? `Deepest floor ${r.depth} · Most kills ${r.kills}${r.victories ? ` · Victories ${r.victories}` : ''}` : '', profile.embers ? `🔥 ${profile.embers} embers` : '', profile.folk.length ? `🏮 ${profile.folk.length} in Lanternrest` : ''].filter(Boolean).join(' · ');
     const d = dailyFor(), best = profile.daily[d.date], going = loadSave('daily')?.daily?.date === d.date;
     $('daily-info').textContent = `${CLASSES[d.classId].name} · ${d.twists.map(t => TWISTS[t].name).join(' + ')}${going ? ' · in progress' : best ? ` · best: floor ${best.floor}` : ''}`;
 }
@@ -65,6 +66,7 @@ $('load-btn').onclick = () => { const save = loadSave(); if (save) void launch({
 $('daily-btn').onclick = () => { const d = dailyFor(), s = loadSave('daily'); if (s?.daily?.date === d.date) void launch({ save: s }); else void launch({ daily: d, color: CLASSES[d.classId].color }); };
 $('sanctum-btn').onclick = () => openSanctum(drawHome);
 $('chronicle-btn').onclick = () => chronicle.open(null);
+$('board-btn').onclick = () => board.open();
 $('controls-btn').onclick = () => settings.open(null);
 $('quit-btn').onclick = () => confirmBox('Abandon your saved saga? It cannot be brought back.', 'Abandon it', () => { clearSave(); drawHome(); });
 $('color-back-btn').onclick = () => { $('color-picker-overlay').hidden = true; $('home-view').hidden = false; };
@@ -127,7 +129,7 @@ setInterval(spawnBat, 2600);
 const pads = new Pads(), padMenu = new PadMenu(); let padTime = 0;
 (function padLoop(t: number) {
     if (game) return; requestAnimationFrame(padLoop); const dt = (t - padTime) / 1000; padTime = t; if (!pads.poll() || !pads.first) return;
-    padMenu.update(pads.first, dt, () => { if (chronicle.isOpen) chronicle.close(); else if (settings.isOpen) settings.close(); else if (!$('sanctum-panel').hidden) $('close-sanctum').click(); else if (!$('confirm-box').hidden) $('confirm-box').hidden = true; else if (!$('color-picker-overlay').hidden) $('color-back-btn').click(); });
+    padMenu.update(pads.first, dt, () => { if (board.isOpen) board.close(); else if (chronicle.isOpen) chronicle.close(); else if (settings.isOpen) settings.close(); else if (!$('sanctum-panel').hidden) $('close-sanctum').click(); else if (!$('confirm-box').hidden) $('confirm-box').hidden = true; else if (!$('color-picker-overlay').hidden) $('color-back-btn').click(); });
 })(0);
 
 for (let i = 0; i < 26; i++) { const m = el('i'); m.style.cssText = `left:${Math.random() * 100}%;top:${30 + Math.random() * 70}%;--s:${2 + Math.random() * 4}px;--d:${8 + Math.random() * 12}s;--c:${['#ffd98a', '#b9a4ff', '#8fe4ff', '#ffb3e2'][i % 4]};animation-delay:-${Math.random() * 20}s`; $('motes').append(m); }

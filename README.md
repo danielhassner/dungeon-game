@@ -37,8 +37,31 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 - Every new floor and every guardian offers a boon. Sets and legendary gear add powers of their own.
 - Fire on ice, lightning on water, poison on fire: mixing effects sets off a reaction.
 - Lava burns, ice is slippery, poison slows, and rifts drop you back where you stood. No path ever forces you through one, and monsters suffer in them too.
+- The stairs fork. Each path shows its land, weather, danger and reward before you pick one.
+- Every three floors the season turns. Weather helps and hurts both sides: rain carries lightning, fog hides you, storms strike anyone.
+- Use a spell or ability enough and it offers to evolve into one of two new forms.
+- Look for cracks in the walls. Heavy hits, explosions and bottled fire open hidden rooms. Mirrors, singing runes and stone faces guard others.
+- Monsters drop parts. Learn recipes by filling the bestiary, then craft at a workbench.
+- Rescued travelers move to Lanternrest, a town in the sky that keeps growing between runs. Waystones on every third floor or so lead there and back.
+- When a companion trusts you completely, their story ends in a boss fight of its own.
 - Embers last between runs. Spend them in the Sanctum on classes, familiars and small lasting gifts.
 - The daily dungeon has the same class, twists and floors for everyone on the same date. Any other run can be shared by its seed, shown in the Fellowship window.
+
+## Daily leaderboard
+
+Without any setup, the board shows only your own runs. To share one, run the small server that comes with the game (Node 20 or newer, nothing to install) somewhere people can reach:
+
+```
+PORT=8787 DATA=./leaderboard.json ORIGIN=https://your-game-site node server/leaderboard.mjs
+```
+
+Then build the game with its address:
+
+```
+VITE_LEADERBOARD_URL=https://your-server npm run build
+```
+
+Set `TRUST_PROXY=1` only if the server sits behind a proxy you control. It rejects impossible scores and limits how often each address can post, but the game runs in the player's browser, so a determined cheat can still send a believable fake.
 
 ## Code
 
@@ -47,6 +70,7 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 | `src/data` | Items, spells, skills, classes, boons, sets, monsters, stories, achievements. Start here to add content. |
 | `src/engine` | Game loop, combat, AI, level generation, sound, saving, and the renderer |
 | `src/render` | Tiles, characters, monsters, sky and scenery, all drawn in code |
+| `src/net`, `server` | The daily leaderboard, in the game and on a server |
 | `src/ui` | HUD, windows, settings, map, touch controls |
 | `public/items` | Item artwork |
 

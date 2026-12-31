@@ -17,6 +17,14 @@ import { heroLook } from '../engine/Renderer';
 import { loadSave } from '../engine/save';
 import { chapterDone, chapterOf, finishChapter, rollBoons, takeBoon } from '../engine/journey';
 import { castUltimate, ultimateOf } from '../engine/powers';
+import { canFinish, openFinale } from '../engine/journey';
+import { shown } from '../engine/evolve';
+import { sendHome } from '../engine/town';
+import { FINALES } from '../data/finales';
+import type { Path } from '../data/paths';
+import { seasonOf, WEATHERS } from '../data/weather';
+import { board } from './Board';
+import * as screens from './Screens';
 import { chronicle } from './Chronicle';
 import { drawHero } from '../render/sprites';
 import { $, button, draggable, el, esc, icon, reboot, setClass, setHidden, setHtml, setText, setVar } from './dom';
@@ -42,7 +50,7 @@ export class UI {
     private tab: Tab = 'melee';
     private picked: { kind: 'spell' | 'melee'; id: string } | null = null;
     private sel = -1;
-    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | null = null;
+    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | 'sky' | null = null;
     private hurtLevel = 0; private tick = 0; private partyKey = ''; private bagKey = '';
 
     constructor(private game: Game) {
@@ -79,21 +87,31 @@ export class UI {
     closeAll() {
         if (!$('confirm-box').hidden) { $('confirm-box').hidden = true; return true; }
         if (settings.isOpen) { settings.close(); return true; }
+        if (board.isOpen) { board.close(); return true; }
         if (chronicle.isOpen) { chronicle.close(); return true; }
         let any = false;
         for (const id of UI.WINDOWS) if (this.isOpen(id)) { this.close(id); any = true; }
         return any;
     }
     private static WINDOWS = ['interaction-panel', 'inventory-panel', 'skill-tree-panel', 'map-panel', 'party-panel', 'game-menu'];
-    get anyWindow() { return this.choosing || settings.isOpen || chronicle.isOpen || !$('confirm-box').hidden || UI.WINDOWS.some(id => this.isOpen(id)); }
+    get anyWindow() { return this.choosing || board.isOpen || settings.isOpen || chronicle.isOpen || !$('confirm-box').hidden || UI.WINDOWS.some(id => this.isOpen(id)); }
     toggleChronicle() { if (chronicle.isOpen) chronicle.close(); else chronicle.open(this.game); }
+
+    // ── The bigger windows, in Screens.ts ──────────────────────────────────
+    openPaths(d: number, list: Path[], go: (p: Path) => void) { screens.openPaths(this, this.game, d, list, go); }
+    openEvolution(p: Player, id: string) { screens.openEvolution(this, this.game, p, id); }
+    openWorkbench(e: Entity, back?: () => void) { screens.openWorkbench(this, this.game, e, back); }
+    openObservatory(e: Entity) { screens.openObservatory(this, this.game, e); }
+    openLibrary(e: Entity) { screens.openLibrary(this, this.game, e); }
+    openStatue(e: Entity) { screens.openStatue(this, this.game, e); }
+    openLost(e: Entity) { screens.openLost(this, this.game, e); }
 
     // ── Boons ──────────────────────────────────────────────────────────────
     /** True while a boon has to be picked. There is no closing that window without choosing. */
     choosing = false;
     openBoons() {
         const { game: g } = this, list = rollBoons(g); if (!list.length) return;
-        this.closeAll(); this.choosing = true; g.setPause('boons', true); $('boon-screen').hidden = false; audio.play('boon');
+        this.closeAll(); this.choosing = true; g.setPause('boons', true); $('boon-screen').hidden = false; $('boon-screen').querySelector('h2')!.textContent = 'CHOOSE A BOON'; audio.play('boon');
         const patron = PATRONS[list[Math.floor(Math.random() * list.length)].patron]; $('boon-line').textContent = `${patron.name}: “${patron.line}”`; $('boon-line').style.color = patron.color;
         const draw = (options: Boon[]) => {
             const box = $('boon-cards'); box.innerHTML = '';
@@ -116,9 +134,11 @@ export class UI {
             const st = STORIES[c.role], ch = chapterOf(c), done = chapterDone(c), card = el('div', 'friend'), pic = el('canvas'); pic.width = pic.height = 120; this.plates.delete(pic); this.portrait(pic, c);
             const say = el('div', 'friend-body', `<div class="friend-top"><b>${esc(c.name)}</b><span class="hearts" title="Bond">${'♥'.repeat(c.bond)}<i>${'♥'.repeat(3 - c.bond)}</i></span></div><small>${esc(c.role)} · level ${c.level}${c === g.second ? ' · player two' : ''}</small>`);
             if (ch) say.append(el('p', 'friend-line', `<b>${esc(ch.title)}.</b> ${esc(done ? 'There is something they want to tell you.' : ch.ask)}`), el('div', 'bar quest', `<i style="width:${Math.min(1, c.storyN / ch.target) * 100}%"></i><span>${ch.goal === 'relic' ? (done ? 'Found' : `Find the ${esc(ch.relic)}`) : `${c.storyN} / ${ch.target} ${{ kills: 'slain', floors: 'new floors', boss: 'guardian' }[ch.goal]}`}</span>`));
-            else if (st) say.append(el('p', 'friend-line', `<b>Sworn.</b> ${esc(st.chapters[2].done)}`), el('p', 'hint', POWERS[st.power]));
+            else if (canFinish(c)) say.append(el('p', 'friend-line', `<b>${esc(FINALES[c.role].place)}.</b> ${esc(FINALES[c.role].ask)}`));
+            else if (st) say.append(el('p', 'friend-line', c.ascended ? `<b>${esc(FINALES[c.role].title)}.</b> ${bagText(FINALES[c.role].gift)}. ${esc(FINALES[c.role].won)}` : `<b>Sworn.</b> ${esc(st.chapters[2].done)}`), el('p', 'hint', POWERS[st.power]));
             const row = el('div', 'row');
             if (done) row.append(button('Hear them out', () => { const line = ch!.done; finishChapter(g, c); this.drawParty(); this.openLine(c, line); }, 'btn big'));
+            if (canFinish(c)) row.append(button(`Go with them: ${FINALES[c.role].place}`, () => { this.close('party-panel'); if (!openFinale(g, c)) { this.toast(g.trial ? 'Finish this first' : 'Not with monsters this close'); audio.play('deny'); } }, 'btn big'));
             if (c !== g.player && c !== g.second) row.append(button(c.order === 'hold' ? 'Holding. Call back' : 'Hold here', () => { c.order = c.order === 'hold' ? 'follow' : 'hold'; c.holdAt = { x: c.x, y: c.y }; audio.play('ui'); this.drawParty(); }));
             if (c !== g.player && c !== g.second && !c.downed) row.append(button('Take control', () => { this.close('party-panel'); g.controlCharacter(c); }));
             say.append(row); card.append(pic, say); b.append(card);
@@ -169,11 +189,12 @@ export class UI {
         const { player: p, keyBinds: k } = this.game;
         this.slots.forEach((s, i) => {
             const id = this.slotId(i), isMelee = i < 4;
-            if (s.id !== id) {
-                s.id = id; s.key.textContent = keyLabel(k[isMelee ? `melee${i + 1}` : `spell${i - 3}`]);
-                const a = id ? (isMelee ? MELEE_ABILITY_DB[id] : SPELL_DB[id]) : null; s.ico.textContent = a?.icon || ''; s.root.classList.toggle('empty', !a); s.root.style.setProperty('--c', a?.color || '#5a3e1b');
+            const look = id && (isMelee ? MELEE_ABILITY_DB : SPELL_DB)[id] ? shown(p, isMelee ? 'melee' : 'spell', id) : null, sig = id ? `${id}|${p.evolved[id] || ''}` : id;
+            if (s.id !== sig) {
+                s.id = sig; s.key.textContent = keyLabel(k[isMelee ? `melee${i + 1}` : `spell${i - 3}`]);
+                const a = look; setClass(s.root, 'evolved', !!look?.evo); s.ico.textContent = a?.icon || ''; s.root.classList.toggle('empty', !a); s.root.style.setProperty('--c', a?.color || '#5a3e1b');
             }
-            const left = id ? (isMelee ? p.meleeCooldowns : p.cooldowns)[id] || 0 : 0, max = id ? (isMelee ? MELEE_ABILITY_DB[id] : SPELL_DB[id])?.cooldown || 1 : 1;
+            const left = id ? (isMelee ? p.meleeCooldowns : p.cooldowns)[id] || 0 : 0, max = look?.cooldown || 1;
             setVar(s.cd, '--p', `${Math.round(Math.min(1, left / max) * 60) * 6}deg`); setText(s.num, left > 0.95 ? String(Math.ceil(left)) : ''); setClass(s.root, 'cooling', left > 0);
         });
         const u = ultimateOf(p); setText($('ult-icon'), u.icon); setVar($('ult'), '--p', `${Math.floor(p.ult) * 3.6}deg`); setClass($('ult'), 'ready', p.ult >= 100); setText($('ult-key'), keyLabel(k.ultimate));
@@ -188,7 +209,8 @@ export class UI {
         setText($('hp-text'), `${Math.max(0, Math.ceil(p.hp))} / ${Math.round(p.maxHp)}`); setVar($('hp-bar'), 'width', `${(Math.max(0, p.hp) / p.maxHp * 100).toFixed(1)}%`); setVar($('xp-bar'), 'width', `${(p.xpProgress * 100).toFixed(1)}%`);
         setText($('stat-ac'), `🛡️ ${p.ac}`); setText($('gold-count'), `🪙 ${g.isSandbox ? '∞' : g.gold.toLocaleString()}`); setText($('stat-sp'), g.skillPoints ? `🌟 ${g.skillPoints} to spend` : '');
         setClass($('skills-toggle'), 'glow', g.skillPoints > 0 && !g.isSandbox); setClass($('hero-plate'), 'low', p.hp / p.maxHp < 0.3);
-        setText($('stat-depth'), `Floor ${g.currentDepth} · ${g.trial ? g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
+        const wx = WEATHERS[g.level.weather], sn = seasonOf(g.currentDepth), air = g.level.town || g.trial ? '' : `<span title="${sn.name}: ${esc(sn.desc)}">${sn.icon}</span>${wx ? `<span title="${esc(wx.name)}: ${esc(wx.desc)}">${wx.icon}</span>` : ''}`;
+        setText($('stat-depth'), g.town && !g.trial ? 'Lanternrest' : `Floor ${g.currentDepth} · ${g.trial ? g.trial.hero ? FINALES[g.trial.hero.role].place : g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), air + tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
         setClass($('party-toggle'), 'glow', g.party.some(chapterDone));
         this.portrait($('portrait'), p);
         const st = EFFECTS.filter(([k]) => (p as any)[k] > 0); if (p.armorBuffs.length) st.push(['', '🪨', 'Extra armor']); if (p.ward) st.push(['', '🔆', 'Warded: the next hit does nothing']); for (const s of p.fullSets) st.push(['', '👘', `${SETS[s].name}: ${POWERS[SETS[s].full]}`]);
@@ -264,8 +286,8 @@ export class UI {
         return `${one(it)}${diff}${note ? `<p class="tt-note">${note}</p>` : ''}</div>${cur && cur !== it ? `${one(cur, 'Equipped')}</div>` : ''}`;
     }
     private abilityHtml(kind: 'melee' | 'spell', id: string, extra = '') {
-        const a = kind === 'melee' ? MELEE_ABILITY_DB[id] : SPELL_DB[id]; if (!a) return '';
-        return `<div class="tt-card"><h4>${a.icon} ${esc(a.name)}</h4><p class="tt-stat">${a.damage && (kind === 'melee' || ['projectile', 'aoe'].includes(SPELL_DB[id].type)) ? `${a.damage} base damage · ` : ''}${a.cooldown}s cooldown</p><p class="tt-desc">${esc(a.desc)}</p>${extra}</div>`;
+        if (!(kind === 'melee' ? MELEE_ABILITY_DB : SPELL_DB)[id]) return ''; const p = this.game.player, a = shown(p, kind, id); if (p.learnedSpells.has(id) || p.unlockedSkills.has(id)) extra += screens.masteryHtml(p, kind, id);
+        return `<div class="tt-card"><h4>${a.icon} ${esc(a.name)}</h4><p class="tt-stat">${a.damage && (kind === 'melee' || ['projectile', 'aoe'].includes(SPELL_DB[id].type)) ? `${a.damage} base damage · ` : ''}${Number(a.cooldown.toFixed(1))}s cooldown</p><p class="tt-desc">${esc(a.desc)}</p>${extra}</div>`;
     }
 
     // ── Inventory ──────────────────────────────────────────────────────────
@@ -304,7 +326,7 @@ export class UI {
         const act = $('inv-actions'); act.innerHTML = '';
         const it = this.sel >= 0 ? p.inventory[this.sel] : null, take = () => { const x = p.inventory[this.sel]!; p.inventory[this.sel] = null; this.sel = -1; return x; };
         if (it && !sell) {
-            const verb = (EQUIP_TYPES as readonly string[]).includes(it.type) ? 'Equip' : it.type === 'potion' ? 'Drink' : it.type === 'spellbook' ? 'Learn' : 'Look at';
+            const verb = (EQUIP_TYPES as readonly string[]).includes(it.type) ? 'Equip' : it.crafted ? /flask|bomb/.test(it.id) ? 'Throw at the cursor' : 'Use' : it.type === 'potion' ? 'Drink' : it.type === 'spellbook' ? 'Learn' : 'Look at';
             act.append(button(verb, () => { const i = this.sel; this.sel = -1; p.useItem(i, g); this.after(); }));
             for (const c of g.roster) if (c !== p && !c.downed) act.append(button(`Give to ${c.name.split(' ')[0]}`, () => { if (!c.inventory.includes(null)) { g.log(`${c.name}'s pack is full!`); return; } c.addItem(take()); audio.play('equip'); this.drawBag(); }));
             if (this.mode === 'loot' && this.source) act.append(button('Put in chest', () => { this.source!.inventory!.push(take()); this.drawBag(); this.drawLoot(this.source!); }));
@@ -321,13 +343,13 @@ export class UI {
     private after() { if (this.isOpen('inventory-panel')) this.drawBag(); }
 
     // ── People and things you can talk to ──────────────────────────────────
-    private begin(e: Entity, mode: NonNullable<UI['mode']>, title: string) { this.source = e; this.mode = mode; $('int-title').textContent = title; $('int-body').innerHTML = ''; $('interaction-panel').className = `window parchment ${mode}`; $('game-view').classList.toggle('shopping', mode === 'shop'); this.open('interaction-panel'); this.game.setPause('talk', mode !== 'loot'); this.hideTooltip(); this.sel = -1; this.after(); return $('int-body'); }
+    begin(e: Entity, mode: NonNullable<UI['mode']>, title: string) { this.source = e; this.mode = mode; $('int-title').textContent = title; $('int-body').innerHTML = ''; $('interaction-panel').className = `window parchment ${mode}`; $('game-view').classList.toggle('shopping', mode === 'shop'); this.open('interaction-panel'); this.game.setPause('talk', mode !== 'loot'); this.hideTooltip(); this.sel = -1; this.after(); return $('int-body'); }
     checkDistance() { const s = this.source; if (s && Math.hypot(s.x - this.game.player.x, s.y - this.game.player.y) > 300) this.close('interaction-panel'); }
 
     openMerchant(e: Entity) {
         const b = this.begin(e, 'talk', e.name), say = el('p', 'speech'); say.textContent = e.god ? 'Everything that was, is, or will be forged. Take what you like.' : MERCHANT_DIALOGUES[Math.floor(Math.random() * MERCHANT_DIALOGUES.length)];
         const q = el('div', 'quest-box'), draw = () => { q.innerHTML = ''; this.drawQuest(q, true, draw); }; draw();
-        const row = el('div', 'row'); row.append(button('View merchandise', () => { if (e.god) e.inventory = e.inventory!.length ? e.inventory : Level.godStock(); this.openShop(e); }, 'btn big'), button('Improve my gear', () => { this.begin(e, 'forge', `${e.name}'s forge`); this.drawForge(e); }, 'btn big'), button('Farewell', () => this.close('interaction-panel'), 'btn'));
+        const row = el('div', 'row'); row.append(button('View merchandise', () => { if (e.god) e.inventory = e.inventory!.length ? e.inventory : Level.godStock(); this.openShop(e); }, 'btn big'), button('Improve my gear', () => { this.begin(e, 'forge', `${e.name}'s forge`); this.drawForge(e); }, 'btn big'), button('Workbench', () => this.openWorkbench(e, () => this.openMerchant(e)), 'btn big'), button('Farewell', () => this.close('interaction-panel'), 'btn'));
         b.append(say, q, row);
     }
     private drawQuest(box: HTMLElement, atMerchant: boolean, redraw: () => void) {
@@ -339,18 +361,18 @@ export class UI {
     }
 
     /** Spend gold on what you already wear: a sure upgrade, or new bonus stats at random. */
-    private drawForge(e: Entity) {
+    drawForge(e: Entity, back = () => this.openMerchant(e)) {
         const { game: g } = this, p = g.player, b = $('int-body'); b.innerHTML = ''; this.hideTooltip();
         b.append(el('p', 'purse', `Your gold: <b>${g.isSandbox ? '∞' : g.gold.toLocaleString()}</b>`), el('p', 'hint', 'Tempering makes an item stronger for good. Reforging replaces its bonus stats with new ones.'));
         const list = el('div', 'col'); b.append(list);
-        const pay = (cost: number, run: () => void) => { if (!g.isSandbox) { if (g.gold < cost) { this.toast('Not enough gold'); audio.play('deny'); return; } g.gold -= cost; } run(); p.recalc(); audio.play('equip'); audio.play('level', 0.4); this.drawForge(e); };
+        const pay = (cost: number, run: () => void) => { if (!g.isSandbox) { if (g.gold < cost) { this.toast('Not enough gold'); audio.play('deny'); return; } g.gold -= cost; } run(); p.recalc(); audio.play('equip'); audio.play('level', 0.4); this.drawForge(e, back); };
         for (const t of EQUIP_TYPES) {
             const it = p.equipment[t]; if (!it) continue;
             const w = el('div', 'ware forge'), a = el('div', '', `<b class="r-${it.rarity}">${esc(it.name)}${it.temper ? ` +${it.temper}` : ''}</b><span>${this.statLine(it)}</span>`), c1 = temperCost(it), c2 = reforgeCost(it, g.currentDepth);
             const full = (it.temper || 0) >= MAX_TEMPER, b1 = button(full ? 'Perfect' : `Temper: +${temperGain(it)} for ${c1} gold`, () => pay(c1, () => temper(it))), b2 = button(`Reforge: ${c2} gold`, () => pay(c2, () => reforge(it, g.currentDepth))); b1.disabled = full || (!g.isSandbox && g.gold < c1); b2.disabled = !g.isSandbox && g.gold < c2;
             w.append(this.cell(it), a, b1, b2); list.append(w);
         }
-        list.append(button('Back', () => this.openMerchant(e)));
+        list.append(button('Back', back));
     }
 
     private price(it: Item, god = false) { return god || this.game.isSandbox ? 0 : (it as any).soldFor ?? Math.ceil(it.price * (1 + this.game.currentDepth * 0.05) * (this.game.allTwists.includes('gilded') ? 2 : 1)); }
@@ -413,6 +435,7 @@ export class UI {
         const t = COMPANION_TEMPLATES.find(c => c.role === e.role), b = this.begin(e, 'recruit', e.name), say = el('p', 'speech');
         say.textContent = e.story; const row = el('div', 'col'); b.append(el('p', 'role', `${esc(e.icon || '')} ${esc(e.role)} · ${e.maxHp} health`), say, row);
         t?.dialogueOptions.forEach(o => row.append(button(o.label, () => { say.textContent = o.response; audio.play('ui'); }, 'btn')));
+        row.append(button('🏮 There is a town under the stars. Go there.', () => { this.close('interaction-panel'); sendHome(this.game, e); }, 'btn'));
         row.append(button('Join me.', () => { if (this.game.recruit(e)) this.close('interaction-panel'); else say.textContent = '“You already travel with three. There is no room for me.”'; }, 'btn big'), button('Not now.', () => this.close('interaction-panel'), 'btn'));
     }
     openChoice(e: Entity, title: string, text: string, options: { label: string; run: () => void }[]) {
@@ -447,11 +470,11 @@ export class UI {
         body.append(box);
     }
     private drawBook(body: HTMLElement) {
-        const p = this.game.player; body.append(el('p', 'hint', this.picked ? 'Now click a slot on the bar below, or press its key.' : 'Pick a spell or ability, then a slot on the bar below. Right-click a slot to clear it.'));
+        const p = this.game.player, wait = screens.ripeRow(this, this.game, p); if (wait) body.append(wait); body.append(el('p', 'hint', this.picked ? 'Now click a slot on the bar below, or press its key.' : 'Pick a spell or ability, then a slot on the bar below. Right-click a slot to clear it.'));
         const add = (title: string, kind: 'spell' | 'melee', ids: string[]) => {
             const g = el('div', 'book-grid'); body.append(el('h4', '', title), g);
             for (const id of ids) {
-                const a = kind === 'spell' ? SPELL_DB[id] : MELEE_ABILITY_DB[id]; if (!a) continue;
+                if (!(kind === 'spell' ? SPELL_DB : MELEE_ABILITY_DB)[id]) continue; const a = shown(p, kind, id);
                 const on = kind === 'spell' ? p.hotbar.includes(id) : Object.values(p.meleeSlots).includes(id), b = el('button', `spell ${on ? 'on' : ''} ${this.picked?.id === id ? 'selected' : ''}`, `<span>${a.icon}</span>${esc(a.name)}`); b.style.setProperty('--c', a.color);
                 b.onmouseenter = e => this.tip(this.abilityHtml(kind, id), e); b.onmouseleave = () => this.hideTooltip(); b.onclick = () => { this.picked = this.picked?.id === id ? null : { kind, id }; this.drawSkills(); }; g.append(b);
             }
@@ -483,6 +506,7 @@ export class UI {
     showDeath() {
         const s = this.game.isSandbox || this.game.daily ? null : loadSave(), a: HTMLElement[] = [];
         if (s) a.push(button(`RETURN TO FLOOR ${s.currentDepth}`, () => reboot('load'), 'menu-btn primary'));
+        if (this.game.daily) a.push(button('LEADERBOARD', () => board.open(), 'menu-btn primary'));
         if (!this.game.daily) a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn')); a.push(button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a);
     }
     showVictory() {

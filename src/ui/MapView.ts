@@ -5,7 +5,7 @@ import { clamp, COS, TILE } from '../engine/iso';
 import { rgb } from '../render/color';
 import { $ } from './dom';
 
-const MARKS: [string, string, string][] = [['#8fb4ff', '▼', 'Stairs down'], ['#d8d0c0', '▲', 'Stairs up'], ['#ffe27a', '●', 'Merchant'], ['#c58b4a', '■', 'Chest'], ['#fff1b0', '✦', 'Shrine'], ['#6fe0ff', '♥', 'Fountain'], ['#ffd700', '◆', 'Vault door'], ['#9fb4ff', '◍', 'Wishing well'], ['#c08aff', '✸', 'Rift'], ['#ffb3d9', '❖', 'Companion’s keepsake'], ['#7ec8ff', '?', 'Wanderer'], ['#ff5a4a', '●', 'Enemy in sight'], ['#ff9af0', '✕', 'Your pin']];
+const MARKS: [string, string, string][] = [['#8fb4ff', '▼', 'Stairs down'], ['#d8d0c0', '▲', 'Stairs up'], ['#ffe27a', '●', 'Merchant'], ['#c58b4a', '■', 'Chest'], ['#fff1b0', '✦', 'Shrine'], ['#6fe0ff', '♥', 'Fountain'], ['#ffd700', '◆', 'Vault door'], ['#9fb4ff', '◍', 'Wishing well'], ['#c08aff', '✸', 'Rift'], ['#ffb3d9', '❖', 'Companion’s keepsake'], ['#7ec8ff', '?', 'Wanderer'], ['#ffd98a', '☺', 'Lost traveler'], ['#c9b8ff', '◈', 'Puzzle'], ['#ffd98a', '▲', 'Waystone'], ['#ff5a4a', '●', 'Enemy in sight'], ['#ff9af0', '✕', 'Your pin']];
 
 /** The corner minimap and the full map, both turned the same way as the screen. */
 export class MapView {
@@ -19,7 +19,7 @@ export class MapView {
         const d = this.img!.data;
         for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
             const i = (y * w + x) * 4, f = l.fog[y][x]; if (!f) { d[i + 3] = 0; continue; }
-            const t = l.tiles[y][x], [r, g, b] = t === 2 ? [255, 215, 0] : rgb(BIOME_DB[l.biomeMap[y][x]].floor), hz = l.hazard[y * w + x], k = t === 1 ? 0.55 : f === 2 ? 1.75 : 1.2;
+            const raw = l.tiles[y][x]; if (raw === 5) { d[i + 3] = 0; continue; } const t = raw === 4 || raw === 6 ? 1 : raw, [r, g, b] = t === 2 ? [255, 215, 0] : rgb(BIOME_DB[l.biomeMap[y][x]].floor), hz = l.hazard[y * w + x], k = t === 1 ? 0.55 : f === 2 ? 1.75 : 1.2;
             d[i] = r * k; d[i + 1] = g * k; d[i + 2] = b * k; d[i + 3] = t === 1 ? 190 : 255;
             if (hz) { const [a, q, z] = hz === HAZARD.lava ? [255, 96, 30] : hz === HAZARD.ice ? [165, 220, 250] : hz === HAZARD.poison ? [100, 210, 80] : [90, 60, 190]; d[i] = a; d[i + 1] = q; d[i + 2] = z; }
         }
@@ -35,7 +35,7 @@ export class MapView {
             if (e.dead) continue; const fog = l.fogAt(e.x, e.y); if (!fog) continue;
             if (e.type === 'stairs-down') mark(e.x, e.y, '#8fb4ff', '▼', 1.2); else if (e.type === 'stairs-up') mark(e.x, e.y, '#d8d0c0', '▲'); else if (e.type === 'npc') mark(e.x, e.y, '#ffe27a', '●');
             else if (e.type === 'chest' && !e.isCorpse && e.inventory!.length || e.disguised) mark(e.x, e.y, '#c58b4a', '■', 0.85); else if (e.type === 'shrine' && !e.used) mark(e.x, e.y, '#fff1b0', '✦'); else if (e.type === 'fountain' && !e.used) mark(e.x, e.y, '#6fe0ff', '♥', 0.9);
-            else if (e.type === 'well' && !e.used) mark(e.x, e.y, '#9fb4ff', '◍'); else if (e.type === 'rift' || e.type === 'rift-home') mark(e.x, e.y, '#c08aff', '✸', 1.2); else if (e.type === 'relic') mark(e.x, e.y, '#ffb3d9', '❖', 1.1); else if (e.type === 'recruitable_npc') mark(e.x, e.y, '#7ec8ff', '?', 1.1); else if (e.type === 'enemy' && fog === 2) mark(e.x, e.y, '#ff5a4a', '●', e.boss !== undefined ? 1.7 : 0.7); else if (e.item?.type === 'key') mark(e.x, e.y, '#ffd700', '◆');
+            else if (e.type === 'well' && !e.used) mark(e.x, e.y, '#9fb4ff', '◍'); else if (e.type === 'rift' || e.type === 'rift-home') mark(e.x, e.y, '#c08aff', '✸', 1.2); else if (e.type === 'relic') mark(e.x, e.y, '#ffb3d9', '❖', 1.1); else if (e.type === 'folk') { if (e.lost) mark(e.x, e.y, '#ffd98a', '☺'); } else if (['mural', 'lens', 'face'].includes(e.type) && !e.used && !e.done) mark(e.x, e.y, '#c9b8ff', '◈'); else if (e.type === 'waystone') mark(e.x, e.y, '#ffd98a', '▲'); else if (e.type === 'building') mark(e.x, e.y, '#ffd98a', '■', 0.9); else if (e.type === 'recruitable_npc') mark(e.x, e.y, '#7ec8ff', '?', 1.1); else if (e.type === 'enemy' && fog === 2) mark(e.x, e.y, '#ff5a4a', '●', e.boss !== undefined ? 1.7 : 0.7); else if (e.item?.type === 'key') mark(e.x, e.y, '#ffd700', '◆');
         }
         if (big) for (let y = 0; y < l.height; y++) for (let x = 0; x < l.width; x++) if (l.tiles[y][x] === 2 && l.fog[y][x]) mark((x + 0.5) * TILE, (y + 0.5) * TILE, '#ffd700', '◆');
         l.pins.forEach(p => mark(p.x, p.y, '#ff9af0', '✕'));

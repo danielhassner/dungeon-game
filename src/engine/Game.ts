@@ -5,11 +5,20 @@ import type { Item, Quest } from '../data/types';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { CLASSES, TWISTS, type Difficulty } from '../data/classes';
 import { BOSSES, ENEMY_DB, FINAL_DEPTH, floorDmg } from '../data/world';
+import { PATH_KINDS, pathsTo, type Path } from '../data/paths';
+import { seasonOf, WEATHERS } from '../data/weather';
+import { submit } from '../net/board';
+import { scoreOf } from '../net/score';
 import { UI } from '../ui/UI';
 import { PadMenu } from '../ui/PadMenu';
 import { updateCompanion, updateEnemy, updateSummon } from './ai';
 import { audio } from './Audio';
 import { loadBinds, saveBinds } from './binds';
+import { salvage } from './craft';
+import { ripe } from './evolve';
+import { askRiddle, openCrack, readMural, touchRune, turnMirror } from './puzzles';
+import { newSky, updateSky, wet } from './sky';
+import * as haven from './town';
 import type { Entity } from './entity';
 import type { FieldEffect } from './FieldEffect';
 import * as journey from './journey';
@@ -21,7 +30,7 @@ import { applyRules, difficultyOf, rules } from './rules';
 import { Fx } from './Fx';
 import { InputHandler, isTyping } from './Input';
 import { clamp, isoX, isoY, pick, TILE, unIso } from './iso';
-import { DOOR, Level, OPEN_DOOR, starterGear } from './Level';
+import { CRACKED, DOOR, Level, OPEN_DOOR, starterGear } from './Level';
 import { Player, type Controls } from './Player';
 import type { Portal } from './Portal';
 import { Projectile, type ShotOptions } from './Projectile';
@@ -33,7 +42,7 @@ export interface HitOptions {
     spell?: boolean; melee?: boolean; ranged?: boolean; dot?: boolean; quiet?: boolean; /** Dealt by a power, which cannot set off more powers. */ proc?: boolean;
     by?: any; color?: string; knock?: number; angle?: number;
 }
-const INTERACTIVE = ['npc', 'recruitable_npc', 'chest', 'stairs-down', 'stairs-up', 'shrine', 'fountain', 'well', 'rift', 'rift-home', 'relic'];
+const INTERACTIVE = ['npc', 'recruitable_npc', 'chest', 'stairs-down', 'stairs-up', 'shrine', 'fountain', 'well', 'rift', 'rift-home', 'relic', 'rune', 'mural', 'mirror', 'face', 'waystone', 'building', 'folk', 'statue'];
 
 export class Game {
     readonly ctx: CanvasRenderingContext2D;
@@ -58,6 +67,12 @@ export class Game {
     difficulty: Difficulty; twists: string[] = []; daily: DailyInfo | null = null; seed: string; slot: Slot = 'saga';
     /** Boons waiting to be chosen, rerolls left, and the deepest floor that has already paid out. */
     pendingBoons = 0; rerolls = 0; deepest = 0;
+    /** Set while you are in Lanternrest: where the dungeon is waiting. */
+    town: { home: Level; x: number; y: number } | null = null; townLevel: Level | null = null; townKey = ''; /** Which guardian each town gift was last claimed after. */ townUsed: Record<string, number> = {};
+    /** Monster parts. The daily dungeon has its own pouch, so everyone starts it empty. */
+    private pouch: Record<string, number> = {}; get parts() { return this.daily || this.isSandbox ? this.pouch : profile.parts; }
+    /** Abilities you asked to decide about later. */
+    evoLater = new Set<string>(); readonly sky = newSky();
     trial: journey.Trial | null = null; pet: journey.Pet | null = null;
     /** Player two, when a friend has picked up a second controller. */
     second: Player | null = null; readonly pads = new Pads(); private menuPad: PadMenu; private usingPad = false;
@@ -94,7 +109,8 @@ export class Game {
             this.pendingBoons = s.pendingBoons || 0; this.rerolls = s.rerolls || 0; this.deepest = s.deepest || s.currentDepth; this.time = this.run.time;
             this.usedNames = new Set(s.usedNames); this.currentDepth = s.currentDepth;
             for (const l of s.levels) this.levels.set(l.depth, Level.deserialize(l));
-            this.level = this.levels.get(this.currentDepth)!; applyRules(this.difficulty, this.allTwists);
+            this.pouch = s.pouch || {}; this.townUsed = s.townUsed || {}; if (!this.daily) this.levels.forEach(haven.placeWaystone);
+            this.level = this.levels.get(this.currentDepth)!; this.floorRules();
             this.log('Your saga continues...');
         } else {
             this.hero = this.player = Player.hero(0, 0, opts.color || '#f39c12', opts.name || 'The Traveler', this.daily?.classId || opts.classId, this.daily ? {} : profile.perks, this.daily ? null : opts.familiar);
@@ -111,6 +127,8 @@ export class Game {
         this.cam = { x: this.player.x, y: this.player.y };
         this.refreshLists(); this.updateMood(); this.pet = journey.newPet(this.hero);
         this.level.updateFog(this.player.x, this.player.y);
+        // Once somebody lives in Lanternrest, that is where you wake up.
+        if (opts.save?.town) { [this.player.x, this.player.y] = opts.save.town; haven.visitTown(this, true); } else if (!opts.save && !this.daily && !this.isSandbox && profile.folk.length) haven.visitTown(this);
         this.bindKeys();
         window.addEventListener('pagehide', () => { if (this.isSafe()) this.save(); });
     }
@@ -171,7 +189,7 @@ export class Game {
     start() { this.lastTime = performance.now(); audio.startMusic(); requestAnimationFrame(t => this.loop(t)); }
     private loop(t: number) {
         requestAnimationFrame(n => this.loop(n));
-        const dt = Math.min((t - this.lastTime) / 1000, 0.05); this.lastTime = t;
+        const dt = Math.max(0, Math.min((t - this.lastTime) / 1000, 0.05)); this.lastTime = t;
         this.readPads(dt); this.easeOff(dt);
         if (!this.isPaused && !this.isGameOver) this.update(dt); else if (this.photo) this.panPhoto(dt);
         this.renderer.draw(dt);
@@ -212,7 +230,7 @@ export class Game {
         if (!this.player.downed) this.player.control(dt, this, this.playerControls());
         if (this.second && !this.second.downed && this.pads.second) this.second.control(dt, this, this.pads.second.controls(this.second, this));
         if (this.level !== level) return; // Took the stairs.
-        level.updateFog(this.player.x, this.player.y, this.player.blindTimer > 0 ? 3 : 11, this.second && !this.second.downed ? this.second : undefined);
+        level.updateFog(this.player.x, this.player.y, this.player.blindTimer > 0 ? 3 : level.weather === 'fog' ? 7 : 11, this.second && !this.second.downed ? this.second : undefined);
         level.updateFlow(this.player.x, this.player.y);
         this.roster.filter(c => c !== this.player && c !== this.second).forEach((c, i) => updateCompanion(c, dt, this, i));
 
@@ -224,7 +242,7 @@ export class Game {
             else if (e.type === 'spikes') this.updateSpikes(e, dt);
             if (this.isGameOver) return;
         }
-        this.separate(); journey.updateHazards(this);
+        this.separate(); journey.updateHazards(this); updateSky(this, this.sky, dt); if (this.town && !this.trial) haven.updateTown(this, dt);
         if (this.pet) journey.updatePet(this, this.pet, dt);
         if (this.trial) journey.updateTrial(this, this.trial, dt);
         for (const list of [this.portals, this.fields, this.projectiles] as { update: (...a: any[]) => void }[][]) list.forEach(o => list === (this.portals as any) ? (o as Portal).update(dt, this.player, this) : o.update(dt, this));
@@ -251,6 +269,7 @@ export class Game {
         if (!this.inFight && (this.banter -= dt) <= 0) { this.banter = 38 + Math.random() * 40; journey.speak(this, 'banter'); }
         if ((this.slow += dt) > 1) { this.slow = 0; this.checkAchievements(); }
         if (this.pendingBoons > 0 && !this.inFight && !this.isPaused && !this.player.downed) { this.pendingBoons--; this.ui.openBoons(); }
+        else if (!this.inFight && !this.isPaused) for (const h of this.humans) { const id = !h.downed && ripe(h).find(i => !this.evoLater.has(i)); if (id) { this.ui.openEvolution(h, id); break; } }
         if ((this.saveTimer += dt) > 15 && this.isSafe()) { this.saveTimer = 0; this.save(); }
     }
 
@@ -290,6 +309,8 @@ export class Game {
         if (e.dead || !(dmg > 0)) return;
         if (e.type === 'barrel') { this.breakBarrel(e); return; }
         if (e.type !== 'enemy' && !o.dot) return;
+        // Out of the fog, unseen: the first blow counts double.
+        if (!e.awake && !e.disguised && e.boss === undefined && this.level.weather === 'fog' && o.by instanceof Player && !o.dot) { dmg *= 2; this.fx.text(e.x, e.y, 'AMBUSH', '#dfe6f2', 16, 96); }
         if (e.disguised) this.wakeMimic(e); else if (!e.awake) this.wake(e);
         const by = o.by instanceof Player ? o.by : null;
         let crit = false;
@@ -326,8 +347,8 @@ export class Game {
         react(this, e, effect, dmg); if (e.dead) return;
         const set = (k: string, v: number) => e[k] = Math.max(e[k] || 0, v);
         switch (effect) {
-            case 'slow': set('slowTimer', time ?? 4); break;
-            case 'burn': set('burnTimer', time ?? 4); e.burnDamage = Math.max(e.burnTimer > 0 ? e.burnDamage || 0 : 0, dmg * 0.2, 4); break;
+            case 'slow': set('slowTimer', (time ?? 4) * (this.level.weather === 'snow' ? 1.6 : this.level.weather === 'heat' ? 0.5 : 1)); break;
+            case 'burn': set('burnTimer', (time ?? 4) * (wet(this.level.weather) ? 0.5 : 1)); e.burnDamage = Math.max(e.burnTimer > 0 ? e.burnDamage || 0 : 0, dmg * 0.2, 4); break;
             case 'poison': set('poisonTimer', time ?? 5); e.bleeding = false; e.poisonDamage = Math.min((e.poisonDamage || 0) + Math.max(4, dmg * 0.18), 20 + this.player.level * 12); break;
             case 'bleed': set('poisonTimer', time ?? 6); e.bleeding = true; e.poisonDamage = Math.max(e.poisonDamage || 0, dmg * 0.25, 10); break;
             case 'fear': set('fearTimer', time ?? 3); break;
@@ -408,7 +429,10 @@ export class Game {
     private updateRecords() {
         if (this.isSandbox) return;
         profile.stats.deepest = Math.max(profile.stats.deepest, this.currentDepth);
-        if (this.daily) { const b = profile.daily[this.daily.date]; if (!b || this.currentDepth > b.floor || (this.currentDepth === b.floor && this.run.kills > b.kills)) profile.daily[this.daily.date] = { floor: this.currentDepth, kills: this.run.kills }; }
+        if (this.daily) {
+            const b = profile.daily[this.daily.date], now = { floor: this.deepest || 1, kills: this.run.kills, bosses: this.run.bosses, time: Math.round(this.run.time), classId: this.hero.classId };
+            if (!b || scoreOf(now) > scoreOf({ ...b, bosses: b.bosses || 0, time: b.time ?? 3600 })) { profile.daily[this.daily.date] = now; void submit(this.daily.date); }
+        }
         saveProfile();
         const r = loadRecords();
         saveRecords({ depth: Math.max(r.depth, this.currentDepth), kills: Math.max(r.kills, this.run.kills), victories: r.victories });
@@ -455,7 +479,7 @@ export class Game {
         e.dead = true; e.hp = 0;
         const { level, fx } = this, boss = e.boss !== undefined, def = ENEMY_DB[e.enemyType!] || ENEMY_DB['Skeleton'], d = this.currentDepth;
         this.run.kills++; this.count('kills'); if (!this.isSandbox) profile.bestiary[e.enemyType!] = (profile.bestiary[e.enemyType!] || 0) + 1;
-        journey.storyEvent(this, 'kills'); if (e.elite) this.gainEmbers(1);
+        journey.storyEvent(this, 'kills'); if (e.elite) this.gainEmbers(1); salvage(this, e);
         fx.spray(e.x, e.y, this.bloodColor(e), boss ? 60 : 20, boss ? 420 : 230);
         fx.burst('soul', e.x, e.y, e.baseColor || '#fff', 0.7);
         level.decals.push({ x: e.x, y: e.y, r: 20 * (e.size || 1), color: this.bloodColor(e), rot: Math.random() * 6 });
@@ -465,7 +489,7 @@ export class Game {
         this.trackQuest('kill', (def.quest || e.enemyType!).toLowerCase());
         if (melee) this.trackQuest('melee');
 
-        const xp = Math.round((e.summoned || e.isSmall ? 30 : 110) * (def.xp || 1) * (e.elite ? 2 : 1) * (boss ? 10 : 1) * (1 + d * 0.05));
+        const xp = Math.round((e.summoned || e.isSmall ? 30 : 110) * (def.xp || 1) * (e.elite ? 2 : 1) * (boss ? 10 : 1) * (1 + d * 0.05) * rules.xp);
         this.roster.forEach(c => c.gainXp(xp, this));
         fx.text(e.x, e.y, `+${xp} XP`, '#9fc6ff', 13, 95);
 
@@ -538,6 +562,7 @@ export class Game {
         this.level.entities.push(e);
     }
     shoot(x: number, y: number, angle: number, type: string, owner: any, dmg: number, color: string, shape = 'circle', effect?: string, opt: ShotOptions = {}) {
+        if (type === 'arrow' && this.level.weather === 'wind') opt = { ...opt, speed: (opt.speed ?? 800) * 1.3 };
         const p = new Projectile(x, y, angle, type, owner, dmg, color, shape, effect, opt);
         this.projectiles.push(p); return p;
     }
@@ -553,6 +578,7 @@ export class Game {
             if (e.dead || e.used || (e.type === 'stairs-down' && this.boss) || Math.abs(e.x - p.x) > 130 || Math.abs(e.y - p.y) > 130 || !INTERACTIVE.includes(e.type)) continue;
             offer(e.x, e.y, this.promptLabel(e), () => this.interact(e), e.isCorpse ? 10 : 0);
         }
+        for (const c of this.level.cracks) if (this.level.fog[c.y][c.x]) offer((c.x + 0.5) * TILE, (c.y + 0.5) * TILE, 'Push the cracked wall', () => openCrack(this, c.x, c.y));
         const tx = Math.floor(p.x / TILE), ty = Math.floor(p.y / TILE);
         for (let y = ty - 2; y <= ty + 2; y++) for (let x = tx - 2; x <= tx + 2; x++) if (this.level.inBounds(x, y) && this.level.tiles[y][x] === DOOR) offer((x + 0.5) * TILE, (y + 0.5) * TILE, 'Unlock vault', () => this.unlock(x, y));
     }
@@ -568,6 +594,14 @@ export class Game {
             case 'rift': return e.secret ? 'Look into the rift' : 'Enter the rift';
             case 'rift-home': return 'Go home';
             case 'relic': return `Pick up: ${e.name}`;
+            case 'rune': return e.lit ? 'It is already singing' : 'Touch the rune';
+            case 'mural': return 'Look at the mural';
+            case 'mirror': return 'Turn the mirror';
+            case 'face': return 'Answer the stone face';
+            case 'waystone': return this.town ? `Return to floor ${this.currentDepth}` : 'Rest in Lanternrest';
+            case 'building': return e.name;
+            case 'folk': return e.lost ? `Help ${e.name}` : `Talk to ${e.name}`;
+            case 'statue': return 'Read the plaque';
             default: return e.isCorpse ? 'Loot remains' : e.isSpecial ? 'Open vault chest' : 'Open chest';
         }
     }
@@ -575,6 +609,7 @@ export class Game {
     interactAt(x: number, y: number) {
         const p = this.player, tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
         if (this.level.inBounds(tx, ty) && this.level.tiles[ty][tx] === DOOR && Math.hypot(p.x - x, p.y - y) < 170) { this.unlock(tx, ty); return; }
+        if (this.level.inBounds(tx, ty) && this.level.tiles[ty][tx] === CRACKED && Math.hypot(p.x - x, p.y - y) < 170) { openCrack(this, tx, ty); return; }
         const c = this.roster.find(r => r.downed && Math.hypot(r.x - x, r.y - y) < 60);
         if (c && Math.hypot(p.x - c.x, p.y - c.y) < 170) { this.revive(c); return; }
         let best: Entity | null = null, min = 75;
@@ -598,7 +633,7 @@ export class Game {
         if (e.dead || e.used) return;
         if (e.disguised) { this.wakeMimic(e); return; }
         switch (e.type) {
-            case 'stairs-down': if (this.level.bossAlive) { this.log('The stairs are sealed while the guardian lives.'); audio.play('deny'); } else this.enterLevel(this.currentDepth + 1, true); break;
+            case 'stairs-down': if (this.level.bossAlive) { this.log('The stairs are sealed while the guardian lives.'); audio.play('deny'); } else this.descend(); break;
             case 'stairs-up': this.enterLevel(this.currentDepth - 1, false); break;
             case 'fountain':
                 e.used = true; this.roster.forEach(c => { if (c.downed) this.revive(c); c.heal(c.maxHp, this); c.burnTimer = c.poisonTimer = 0; });
@@ -607,6 +642,14 @@ export class Game {
             case 'well': { const m = journey.makeWish(this, e); this.log(m); this.ui.toast(m); break; }
             case 'rift': this.ui.openChoice(e, 'A TEAR IN THE WORLD', e.secret ? 'The rift is warm, and it is looking back at you. Whatever is in there has been dreaming about this moment.' : 'Cold light and distant music. Three waves wait on the other side, then a gift. You cannot leave until it is over.', [{ label: '🌀 Step through', run: () => journey.openRift(this, e) }, { label: 'Not today', run: () => 0 }]); break;
             case 'rift-home': journey.leaveRift(this); break;
+            case 'rune': touchRune(this, e); break;
+            case 'mural': readMural(this, e); break;
+            case 'mirror': turnMirror(this, e); break;
+            case 'face': askRiddle(this, e); break;
+            case 'waystone': if (this.town) haven.leaveTown(this); else if (this.isSafe()) haven.visitTown(this); else { this.log('Not with monsters this close.'); audio.play('deny'); } break;
+            case 'building': haven.useBuilding(this, e); break;
+            case 'statue': this.ui.openStatue(e); break;
+            case 'folk': if (e.lost) this.ui.openLost(e); else haven.chat(e); break;
             case 'relic': e.dead = true; audio.play('boon'); this.fx.burst('level', e.x, e.y, '#ffe9a0', 1); this.log(`Found: ${e.name}`); journey.storyEvent(this, 'relic', e.role); break;
             case 'chest':
                 if (!e.opened) { e.opened = true; if (!e.isCorpse) { audio.play('door', 0.6); this.fx.spray(e.x, e.y, '#ffd75a', 16); this.trackQuest('loot'); } }
@@ -658,19 +701,30 @@ export class Game {
     }
 
     // ── Floors ─────────────────────────────────────────────────────────────
-    enterLevel(d: number, down: boolean) {
+    /** Down the stairs. The first time, you choose which stairs. */
+    descend() {
+        const d = this.currentDepth + 1; if (this.levels.has(d)) { this.enterLevel(d, true); return; }
+        this.ui.openPaths(d, pathsTo(this.seed, d), p => this.enterLevel(d, true, p));
+    }
+    /** Puts the season, the sky and the chosen path of the current floor into effect. */
+    floorRules(d = this.currentDepth, l: { path: Path | null; weather: string; town?: boolean } | null = this.level, omen = l === this.level ? this.level?.omen : null) {
+        applyRules(this.difficulty, omen && !this.twists.includes(omen) ? [...this.twists, omen] : this.twists, this.town || !l ? [] : [seasonOf(d).mods, WEATHERS[l.weather]?.mods, l.path ? PATH_KINDS[l.path.kind]?.mods : undefined]);
+    }
+    enterLevel(d: number, down: boolean, path: Path | null = null) {
         if (d < 1) return;
-        this.currentDepth = d;
+        this.currentDepth = d; this.town = null;
         if (!this.levels.has(d)) {
             // Everyone who plays the same seed walks the same halls, so nothing personal may leak in here.
             journey.setLootMood(this); if (this.daily) { lootMood.sets = []; lootMood.legend = 0; }
-            this.levels.set(d, seeded(`${this.seed}:${d}`, () => { const omen = this.isSandbox ? null : journey.rollOmen(d); applyRules(this.difficulty, omen ? [...this.twists, omen] : this.twists); const l = new Level(d, { sandbox: this.isSandbox, companion: () => this.rollCompanion() }); l.omen = omen; return l; }));
+            const way = path || pathsTo(this.seed, d)[0];
+            this.levels.set(d, seeded(`${this.seed}:${d}:${way.kind}:${way.biome}`, () => { const omen = this.isSandbox ? null : journey.rollOmen(d); this.floorRules(d, { path: way, weather: way.weather }, omen); const l = new Level(d, { sandbox: this.isSandbox, companion: () => this.rollCompanion(), path: way }); l.omen = omen; return l; }));
+            if (!this.daily) haven.placeWaystone(this.levels.get(d)!);
             // The dungeon notices when you bring friends.
             const n = this.party.length; if (n) for (const e of this.levels.get(d)!.entities) if (e.type === 'enemy') { const k = 1 + n * (e.boss !== undefined ? 0.24 : 0.16); e.hp = Math.round(e.hp! * k); e.maxHp = Math.round(e.maxHp! * k); }
         }
         const level = this.level = this.levels.get(d)!;
         if (this.isSandbox && d === 1) level.spawnGodMerchant();
-        applyRules(this.difficulty, this.allTwists);
+        this.floorRules();
         const from = level.entities.find(e => e.type === (down ? 'stairs-up' : 'stairs-down'));
         const at = level.freeSpot(from ? from.x + 70 : level.spawnX, from ? from.y + 40 : level.spawnY);
         this.moveTo(level, at.x, at.y);
@@ -679,7 +733,7 @@ export class Game {
         this.trackQuest('depth', undefined, d);
         this.refreshLists();
         const biome = level.biomeAt(at.x, at.y).name;
-        this.log(`Floor ${d}: ${biome}`); this.ui.toast(`Floor ${d}`, 'big', biome);
+        this.log(`Floor ${d}: ${biome}`); const sky = WEATHERS[level.weather], turn = down && d % 3 === 1 && d > 1; this.ui.toast(`Floor ${d}`, 'big', level.path ? `${level.path.name} · ${sky.icon} ${sky.name}` : biome); this.log(`${seasonOf(d).icon} ${seasonOf(d).name}. ${sky.name}: ${sky.desc}`); if (turn) this.fx.after(1.4, () => this.ui.toast(`${seasonOf(d).icon} ${seasonOf(d).name} has come`, '', seasonOf(d).desc));
         if (level.omen) { const t = TWISTS[level.omen]; this.log(`An omen hangs over this floor. ${t.name}: ${t.desc}`); this.fx.after(1.6, () => this.ui.toast(journey.twistName(t.id), '', t.desc)); }
         if (level.bossAlive) this.log('Something vast stirs on this floor...');
         audio.play('stairs'); this.updateRecords(); this.save();
@@ -774,7 +828,7 @@ export class Game {
 
     // ── Gold and quests ────────────────────────────────────────────────────
     addGold(n: number) {
-        n = Math.round(n * (1 + this.player.stats.gold / 100));
+        n = Math.round(n * (1 + this.player.stats.gold / 100) * rules.gold);
         this.gold += n; this.run.gold += n; this.trackQuest('gold', undefined, n);
         this.fx.text(this.player.x, this.player.y, `+${n} gold`, '#ffd75a', 15); audio.play('coin');
     }
@@ -813,6 +867,7 @@ export class Game {
         return {
             version: SAVE_VERSION, savedAt: Date.now(), sandbox: this.isSandbox, currentDepth: this.currentDepth, gold: this.gold, skillPoints: this.skillPoints, quest: this.quest,
             difficulty: this.difficulty.id, daily: this.daily, seed: this.seed, pendingBoons: this.pendingBoons, rerolls: this.rerolls, deepest: this.deepest,
+            pouch: this.pouch, townUsed: this.townUsed, town: this.town ? [this.town.x, this.town.y] : null,
             hero: this.hero.serialize(), party: this.party.map(p => p.serialize()), controlled: this.roster.indexOf(this.player),
             run: this.run, won: this.won, usedNames: [...this.usedNames], levels: [...this.levels.values()].map(l => l.serialize())
         };

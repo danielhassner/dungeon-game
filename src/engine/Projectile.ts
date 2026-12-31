@@ -2,8 +2,9 @@ import { audio } from './Audio';
 import type { Entity } from './entity';
 import type { Game } from './Game';
 import { pick } from './iso';
+import { strikeWalls } from './puzzles';
 
-export interface ShotOptions { speed?: number; pierce?: boolean; life?: number; spell?: boolean; melee?: boolean; size?: number; /** Fired by a power, so it cannot set off more powers. */ proc?: boolean; /** Flies through walls. */ ghost?: boolean; }
+export interface ShotOptions { speed?: number; pierce?: boolean; life?: number; spell?: boolean; melee?: boolean; size?: number; /** Fired by a power, so it cannot set off more powers. */ proc?: boolean; /** Flies through walls. */ ghost?: boolean; /** A second effect on whatever it hits. */ also?: string; }
 
 export class Projectile {
     vx: number; vy: number; dead = false; attachedTo: Entity | null = null; timer = 1; life: number; hostile: boolean; age = 0;
@@ -29,6 +30,7 @@ export class Projectile {
         this.x += this.vx * dt; this.y += this.vy * dt;
         if (this.type === 'phoenix' && !this.hostile && Math.random() < dt * 22) game.fx.spray(this.x, this.y, Math.random() < 0.5 ? '#ffb13a' : '#ff5a1f', 3, 120, { vz: 60, grav: -20 });
         if (!this.opt.ghost && game.level.isWall(this.x, this.y)) {
+            if (!this.hostile && this.damage > 0) strikeWalls(game, this.x, this.y, 12);
             if (this.explosive) this.explode(game); else game.fx.spray(this.x - this.vx * dt, this.y - this.vy * dt, this.color, 5, 110);
             this.dead = true; return;
         }
@@ -78,11 +80,13 @@ export class Projectile {
         if (this.type === 'blood_boil') game.foes.forEach(o => { if (o !== e && Math.hypot(e.x - o.x, e.y - o.y) < 180) game.applyEffect(o, 'burn', dmg); });
         if (this.type === 'midas_touch') { e.midasTimer = 12; fx.text(e.x, e.y, 'MIDAS', '#ffd75a', 15, 84); return; }
         game.applyEffect(e, this.type === 'prismatic_ray' ? pick(['slow', 'burn', 'fear', 'root', 'poison', 'blind', 'weaken']) : this.effect, dmg);
+        if (this.opt.also) game.applyEffect(e, this.opt.also, dmg);
     }
 
     explode(game: Game) {
         const { fx } = game, r = this.type === 'living_bomb' ? 220 : 190;
         fx.burst('explosion', this.x, this.y, this.color, 0.5, { r }); fx.spray(this.x, this.y, '#ffc36a', 24, 330); fx.kick(10); audio.play('boom', 0.85);
+        strikeWalls(game, this.x, this.y, r * 0.6);
         game.targets().forEach(e => {
             const d = Math.hypot(this.x - e.x, this.y - e.y); if (d > r) return;
             const dmg = this.damage * (1 - d / r * 0.5);

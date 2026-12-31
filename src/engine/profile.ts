@@ -2,14 +2,17 @@ import { CLASSES, FAMILIARS, PERKS, TWISTS } from '../data/classes';
 import { generator, hashText, seeded, shuffle } from './rng';
 
 /** Everything that outlives a single run: embers, unlocks, achievements and the bestiary. */
-export interface DailyBest { floor: number; kills: number; }
+export interface Folk { name: string; trade: string; color: string; role?: string; }
+export interface DailyBest { floor: number; kills: number; bosses?: number; time?: number; classId?: string; }
 export interface Profile {
     embers: number; perks: Record<string, number>; classes: string[]; familiars: string[]; familiar: string | null;
     achievements: string[]; bestiary: Record<string, number>; legends: string[]; daily: Record<string, DailyBest>;
-    stats: { kills: number; deepest: number; bosses: number; wins: number; parries: number; dodges: number; reactions: number; ultimates: number; rifts: number; wishes: number; runs: number };
+    /** Everyone who lives in Lanternrest, monster parts in the pouch, and the name on the leaderboard. */
+    folk: Folk[]; parts: Record<string, number>; heroes: string[]; boardName: string;
+    stats: { puzzles: number; secrets: number; crafts: number; evolutions: number; finales: number; kills: number; deepest: number; bosses: number; wins: number; parries: number; dodges: number; reactions: number; ultimates: number; rifts: number; wishes: number; runs: number };
 }
 const KEY = 'dungeon_game_profile';
-const blank = (): Profile => ({ embers: 0, perks: {}, classes: Object.keys(CLASSES).filter(k => !CLASSES[k].cost), familiars: [], familiar: null, achievements: [], bestiary: {}, legends: [], daily: {}, stats: { kills: 0, deepest: 0, bosses: 0, wins: 0, parries: 0, dodges: 0, reactions: 0, ultimates: 0, rifts: 0, wishes: 0, runs: 0 } });
+const blank = (): Profile => ({ embers: 0, perks: {}, classes: Object.keys(CLASSES).filter(k => !CLASSES[k].cost), familiars: [], familiar: null, achievements: [], bestiary: {}, legends: [], daily: {}, folk: [], parts: {}, heroes: [], boardName: '', stats: { puzzles: 0, secrets: 0, crafts: 0, evolutions: 0, finales: 0, kills: 0, deepest: 0, bosses: 0, wins: 0, parries: 0, dodges: 0, reactions: 0, ultimates: 0, rifts: 0, wishes: 0, runs: 0 } });
 
 function load(): Profile {
     const b = blank();

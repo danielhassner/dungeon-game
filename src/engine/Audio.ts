@@ -19,7 +19,7 @@ class AudioEngine {
     /** Each kind of place has its own scale and root, so floors sound different too. */
     private mood = { scale: SCALE, root: 0, shimmer: 0 };
     setMood(biome: string) {
-        const m = ({ garden: [[0, 2, 4, 6, 7, 9, 11], 3, 1], astral: [[0, 2, 4, 6, 7, 9, 11], -2, 1], frozen: [[0, 2, 3, 5, 7, 9, 10], 2, 0.7], golden: [[0, 2, 4, 5, 7, 9, 11], 0, 0.6], magma: [[0, 1, 3, 5, 7, 8, 10], -3, 0], void: [[0, 1, 4, 5, 7, 8, 11], -4, 0.5], prison: [[0, 1, 3, 5, 6, 8, 10], -2, 0], sewers: [[0, 1, 3, 5, 6, 8, 10], 1, 0.1], ruins: [[0, 2, 3, 5, 7, 9, 10], 0, 0.4], library: [[0, 2, 3, 5, 7, 8, 11], 1, 0.4], spectral: [[0, 2, 3, 6, 7, 8, 11], 3, 0.8] } as unknown as Record<string, [number[], number, number]>)[biome] || [SCALE, 0, 0.2];
+        const m = ({ haven: [[0, 2, 4, 5, 7, 9, 11], 5, 0.9], garden: [[0, 2, 4, 6, 7, 9, 11], 3, 1], astral: [[0, 2, 4, 6, 7, 9, 11], -2, 1], frozen: [[0, 2, 3, 5, 7, 9, 10], 2, 0.7], golden: [[0, 2, 4, 5, 7, 9, 11], 0, 0.6], magma: [[0, 1, 3, 5, 7, 8, 10], -3, 0], void: [[0, 1, 4, 5, 7, 8, 11], -4, 0.5], prison: [[0, 1, 3, 5, 6, 8, 10], -2, 0], sewers: [[0, 1, 3, 5, 6, 8, 10], 1, 0.1], ruins: [[0, 2, 3, 5, 7, 9, 10], 0, 0.4], library: [[0, 2, 3, 5, 7, 8, 11], 1, 0.4], spectral: [[0, 2, 3, 6, 7, 8, 11], 3, 0.8] } as unknown as Record<string, [number[], number, number]>)[biome] || [SCALE, 0, 0.2];
         this.mood = { scale: m[0], root: m[1], shimmer: m[2] };
     }
     private drone: OscillatorNode[] = [];

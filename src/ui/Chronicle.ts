@@ -1,6 +1,7 @@
 import { ACHIEVEMENTS } from '../data/achievements';
 import { FAMILIARS, PERKS } from '../data/classes';
 import { bagText, LEGENDS, POWERS, setNeed, SETS } from '../data/powers';
+import { PARTS, partOf, RECIPES } from '../data/crafting';
 import { BOSSES, ENEMY_DB, MONSTER_NOTES } from '../data/world';
 import { audio } from '../engine/Audio';
 import type { Game } from '../engine/Game';
@@ -8,6 +9,8 @@ import { buyFamiliar, buyPerk, perkCost, profile } from '../engine/profile';
 import { drawMonster } from '../render/sprites';
 import { $, button, draggable, el, esc } from './dom';
 
+/** What a monster leaves behind, and which recipes it knows. */
+const craftHtml = (name: string, boss: boolean, n: number) => { const p = PARTS[partOf(name, boss)]; return `<p class="beast-craft"><span title="${esc(p.name)}">${p.icon} ${esc(p.name)}</span>${RECIPES.filter(r => r.beast === name).map(r => `<span class="${n >= r.kills! ? 'ok' : ''}">${n >= r.kills! ? `${r.icon} ${esc(r.name)}` : `❔ ${n}/${r.kills}`}</span>`).join('')}</p>`; };
 type Page = 'bestiary' | 'deeds' | 'sets' | 'legends';
 /** What you have seen, done and worn. Opens from the home screen and in the middle of a game. */
 class Chronicle {
@@ -26,7 +29,7 @@ class Chronicle {
         b.append(el('p', 'hint', `${met} of ${beasts.length} met. Slay something to learn about it.`)); const g = el('div', 'beasts'); b.append(g);
         for (const x of beasts) {
             const n = profile.bestiary[x.n] || 0, d = el('div', `beast ${n ? '' : 'unknown'} ${x.boss ? 'boss' : ''}`), c = el('canvas'); c.width = 180; c.height = 170; const k = c.getContext('2d')!, s = Math.min(2, 2.1 / Math.max(1, x.size * 0.95));
-            k.setTransform(s * x.size * 0.95, 0, 0, s * x.size * 0.95, 90, 148); drawMonster(k, x.look, { t: 1.2, walk: 0, moving: false, swing: 0, wind: 0, color: x.color, flash: false, boss: false }); d.append(c, el('div', '', `<b>${n ? esc(x.n) : '???'}</b><small>${n ? `${n} slain` : 'Not met yet'}</small>${n ? `<p>${esc(x.note)}</p>` : ''}`)); g.append(d);
+            k.setTransform(s * x.size * 0.95, 0, 0, s * x.size * 0.95, 90, 148); drawMonster(k, x.look, { t: 1.2, walk: 0, moving: false, swing: 0, wind: 0, color: x.color, flash: false, boss: false }); d.append(c, el('div', '', `<b>${n ? esc(x.n) : '???'}</b><small>${n ? `${n} slain` : 'Not met yet'}</small>${n ? `<p>${esc(x.note)}</p>${craftHtml(x.n, x.boss, n)}` : ''}`)); g.append(d);
         }
     }
     private deeds(b: HTMLElement) {

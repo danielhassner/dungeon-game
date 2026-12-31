@@ -28,6 +28,7 @@ const blob = (c: CanvasRenderingContext2D, x: number, y: number, rad: number, co
 
 function floorDecor(c: CanvasRenderingContext2D, b: Biome, v: number, r: () => number) {
     const A = b.accent, x = 12 + r() * 40, y = 12 + r() * 40;
+    if (b.decor === 'haven') { for (let i = 0; i < 26; i++) { const u = r() * 62, w = 4 + r() * 56; c.strokeStyle = alpha(['#8fc97a', '#4f7f4c', '#b4dc8a'][i % 3], 0.6); c.lineWidth = 1.2; c.beginPath(); c.moveTo(u, w + 3); c.lineTo(u + 1.5, w - 2); c.stroke(); } if (v > 4) for (let i = 0; i < 5; i++) { c.fillStyle = ['#fff', '#ffd98a', '#ffb3d9'][i % 3]; c.beginPath(); c.arc(r() * 60 + 2, r() * 60 + 2, 1.7, 0, 6.3); c.fill(); } return; }
     if (v < 2) return; // Keep some tiles plain so the floor can breathe.
     switch (b.decor) {
         case 'moss': for (let i = 0; i < (v > 5 ? 7 : 3); i++) blob(c, r() * 64, r() * 64, 3 + r() * 8, alpha(i % 2 ? '#4c7a35' : A, 0.42), r); if (v === 7) for (let i = 0; i < 5; i++) { c.fillStyle = '#e9e36a'; c.fillRect(x + r() * 16 - 8, y + r() * 16 - 8, 2, 2); } break;
@@ -51,6 +52,7 @@ function paintFloor(b: Biome, v: number, seed: number) {
     c.setTransform(COS * S, kY * S, -COS * S, kY * S, HX * S, 0.75 * S);
     c.fillStyle = shade(b.floor, 0.45); c.fillRect(-0.8, -0.8, TILE + 1.6, TILE + 1.6);
     const g = 1.1;
+    if (b.decor === 'haven') { c.fillStyle = b.floor; c.fillRect(-0.8, -0.8, 65.6, 65.6); for (let i = 0; i < 8; i++) blob(c, r() * 64, r() * 64, 7 + r() * 11, alpha(i % 2 ? '#77a869' : '#4d7a50', 0.4), r); floorDecor(c, b, v, r); return cv; }
     if (b.decor === 'books' || b.decor === 'gears') for (let i = 0; i < 4; i++) { const cut = b.decor === 'books' ? 14 + ((i * 23 + v * 9) % 38) : 32; slab(c, 0, i * 16, cut - g, 16 - g, b.floor, r); slab(c, cut, i * 16, 64 - cut, 16 - g, b.floor, r); }
     else if (v % 4 === 0) slab(c, 0, 0, 64 - g, 64 - g, b.floor, r);
     else if (v % 4 === 1) { slab(c, 0, 0, 31, 64 - g, b.floor, r); slab(c, 32, 0, 32 - g, 31, b.floor, r); slab(c, 32, 32, 32 - g, 32 - g, b.floor, r); }

@@ -1,3 +1,4 @@
+import { burnFeather } from './craft';
 import { CLASSES } from '../data/classes';
 import { STORIES } from '../data/stories';
 import { floorHp } from '../data/world';
@@ -88,7 +89,7 @@ export function onLethal(g: Game, p: Player) {
     if (p.has('secondWind') && !p.usedWind) {
         p.usedWind = true; p.hp = p.maxHp * 0.5; p.invuln = 2; g.fx.burst('heal_burst', p.x, p.y, '#e8fbff', 1); g.fx.spray(p.x, p.y, '#ffffff', 40, 300); audio.play('holy'); g.ui.toast('Second wind', 'big'); return true;
     }
-    return false;
+    return burnFeather(g, p);
 }
 
 export function tickPowers(g: Game, p: Player, dt: number) {

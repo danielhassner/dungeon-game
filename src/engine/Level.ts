@@ -1,12 +1,16 @@
-import { BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, HAZARD, HAZARD_OF, isBossDepth, bossFor, bossIndex, SECRET_BOSS } from '../data/world';
+import { FOLK_NAMES, FOLK_TRADES, LOST_LINES } from '../data/town';
+import { WILDS, BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, HAZARD, HAZARD_OF, isBossDepth, bossFor, bossIndex, SECRET_BOSS } from '../data/world';
 import { ITEM_POOL, byType, getRandomLoot, getRandomSpellbook, goldPile } from '../data/items';
 import { STARTER_GEAR } from '../data/companions';
+import type { Path } from '../data/paths';
 import type { Entity } from './entity';
+import { placePuzzle } from './puzzles';
 import { TILE, clamp, pick, rand } from './iso';
 import { rnd, shuffle } from './rng';
 import { rules } from './rules';
 
-export const FLOOR = 0, WALL = 1, DOOR = 2, OPEN_DOOR = 3;
+/** Cracked walls hide a room. Air is open sky at the edge of an island. Blocked is floor with a building on it. */
+export const FLOOR = 0, WALL = 1, DOOR = 2, OPEN_DOOR = 3, CRACKED = 4, AIR = 5, BLOCKED = 6;
 
 interface Room { x: number; y: number; w: number; h: number; cx: number; cy: number; }
 
@@ -14,6 +18,8 @@ export interface LevelOptions {
     sandbox?: boolean;
     /** Supplies a wanderer to rescue, if any are left. */
     companion?: () => any | null;
+    /** The way that was chosen to get here. */
+    path?: Path | null;
 }
 
 export class Level {
@@ -25,6 +31,12 @@ export class Level {
     omen: string | null = null;
     /** Rift arenas are not part of the stairs, and are never saved. */
     trial = false;
+    /** Lanternrest: no walls, no monsters, no darkness. */
+    town = false;
+    /** The way down that led here, and what falls from its sky. */
+    path: Path | null = null; weather = 'clear';
+    /** Walls that would like to be hit. */
+    cracks: { x: number; y: number }[] = [];
     /** Smoothed visibility 0..1 used for fading tiles in and out. */
     vis: Float32Array;
     entities: Entity[] = [];
@@ -57,7 +69,7 @@ export class Level {
     hazardAt(x: number, y: number) { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return this.inBounds(tx, ty) ? this.hazard[ty * this.width + tx] : 0; }
     /** Ground that hurts. Ice is only awkward. */
     harmful(tx: number, ty: number) { const h = this.inBounds(tx, ty) ? this.hazard[ty * this.width + tx] : 0; return h !== 0 && h !== HAZARD.ice; }
-    solid(tx: number, ty: number) { return !this.inBounds(tx, ty) || this.tiles[ty][tx] === WALL || this.tiles[ty][tx] === DOOR; }
+    solid(tx: number, ty: number) { return !this.inBounds(tx, ty) || (this.tiles[ty][tx] !== FLOOR && this.tiles[ty][tx] !== OPEN_DOOR); }
     isWall(x: number, y: number) { return this.solid(Math.floor(x / TILE), Math.floor(y / TILE)); }
     blocked(x: number, y: number, r: number) { return this.isWall(x - r, y - r) || this.isWall(x + r, y - r) || this.isWall(x - r, y + r) || this.isWall(x + r, y + r); }
 
@@ -101,6 +113,7 @@ export class Level {
     // ── Per-frame helpers ──────────────────────────────────────────────────
     /** Works out what you can see. `also` is a second pair of eyes, for player two. */
     updateFog(px: number, py: number, viewDist = 11, also?: { x: number; y: number }) {
+        if (this.town) return;
         const spot = (x: number, y: number) => Math.floor(x / 16) * 1000 + Math.floor(y / 16), key = spot(px, py) + viewDist * 1e7 + (also ? spot(also.x, also.y) * 1e9 : 0);
         if (key === this.fogKey) return;
         this.fogKey = key;
@@ -138,7 +151,7 @@ export class Level {
             for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
                 const nx = x + dx, ny = y + dy, n = ny * w + nx;
                 if (!this.inBounds(nx, ny) || out[n] !== -1) continue;
-                if (doors ? this.tiles[ny][nx] === WALL : this.solid(nx, ny)) continue;
+                if (doors ? this.solid(nx, ny) && this.tiles[ny][nx] !== DOOR && this.tiles[ny][nx] !== CRACKED : this.solid(nx, ny)) continue;
                 if (dry && this.harmful(nx, ny)) continue;
                 out[n] = out[c] + 1; q.push(n);
             }
@@ -163,8 +176,9 @@ export class Level {
     private carve(x: number, y: number) { if (x > 0 && y > 0 && x < this.width - 1 && y < this.height - 1) this.tiles[y][x] = FLOOR; }
 
     private generate(opts: LevelOptions) {
-        const d = this.depth, W = this.width, H = this.height, boss = isBossDepth(d);
-        this.generateBiomes(boss ? bossFor(d).biome : null);
+        const d = this.depth, W = this.width, H = this.height, boss = isBossDepth(d), kind = opts.path?.kind;
+        this.path = opts.path || null; this.weather = opts.path?.weather || 'clear';
+        this.generateBiomes(boss ? bossFor(d).biome : opts.path?.biome || null);
 
         // 1. Rooms: a mix of halls and rounded caverns.
         const want = 9 + Math.min(d, 7);
@@ -209,16 +223,17 @@ export class Level {
         if (d > 1) this.entities.push({ x: this.spawnX, y: this.spawnY, type: 'stairs-up', dead: false });
         this.entities.push({ x: (exit.cx + 0.5) * TILE, y: (exit.cy + 0.5) * TILE, type: 'stairs-down', dead: false });
 
-        if (d > 1 && rnd() < 0.6) this.placeVault();
+        if (d > 1 && (kind === 'treasure' || rnd() < 0.6)) this.placeVault();
         if (boss) this.placeBoss(exit);
         this.populate(start, exit, opts, boss);
+        for (let i = d < 2 ? 1 : kind === 'riddle' ? 2 : rnd() < 0.6 ? 1 : 0; i > 0; i--) this.placeSecret();
         this.placeHazards();
         this.placeTorches();
     }
 
     private generateBiomes(bossBiome: string | null) {
-        const keys = Object.keys(BIOME_DB), centers = Array.from({ length: 3 + Math.floor(rnd() * 3) }, () => ({
-            x: rnd() * this.width, y: rnd() * this.height, b: bossBiome && rnd() < 0.7 ? bossBiome : pick(keys)
+        const keys = WILDS, centers = Array.from({ length: 3 + Math.floor(rnd() * 3) }, () => ({
+            x: rnd() * this.width, y: rnd() * this.height, b: bossBiome && rnd() < 0.85 ? bossBiome : pick(keys)
         }));
         // Wavy borders instead of per-tile noise, so regions stay in one piece.
         const p = rnd() * 9;
@@ -249,7 +264,7 @@ export class Level {
                 const want = kind === HAZARD.ice ? 7 + Math.floor(rnd() * 12) : 3 + Math.floor(rnd() * 6), pool: number[] = [], q = [(r.y + Math.floor(rnd() * r.h)) * w + r.x + Math.floor(rnd() * r.w)];
                 while (q.length && pool.length < want) {
                     const c = q.splice(Math.floor(rnd() * q.length), 1)[0], x = c % w, y = (c / w) | 0;
-                    if (this.tiles[y]?.[x] !== FLOOR || this.hazard[c] || busy.has(c) || Math.abs(x - sx) + Math.abs(y - sy) < 4) continue;
+                    if (this.tiles[y]?.[x] !== FLOOR || this.hazard[c] || pool.includes(c) || busy.has(c) || Math.abs(x - sx) + Math.abs(y - sy) < 4) continue;
                     pool.push(c); q.push(c + 1, c - 1, c + w, c - w);
                 }
                 if (pool.length < 3) continue;
@@ -267,13 +282,34 @@ export class Level {
         l.spawnX = l.spawnY = c * TILE; l.rooms = [{ x: 6, y: 6, w: 16, h: 16, cx: c, cy: c }];
         return l;
     }
-    spawnSecretBoss() {
-        const b = BOSSES[SECRET_BOSS], hp = Math.round(floorHp(this.depth) * b.hp * 2 * rules.hp); this.bossAlive = true;
-        this.entities.push({ x: this.spawnX, y: this.spawnY - 4 * TILE, type: 'enemy', enemyType: b.name, boss: SECRET_BOSS, hp, maxHp: hp, dead: false, baseColor: b.color, size: b.size, abilityCd: 2.5, attackCd: 1 });
+    spawnSecretBoss(index: number = SECRET_BOSS, k = 2) {
+        const b = BOSSES[index], hp = Math.round(floorHp(this.depth) * b.hp * k * rules.hp); this.bossAlive = true;
+        this.entities.push({ x: this.spawnX, y: this.spawnY - 4 * TILE, type: 'enemy', enemyType: b.name, boss: index, hp, maxHp: hp, dead: false, baseColor: b.color, size: b.size, abilityCd: 2.5, attackCd: 1 });
+    }
+
+    /** A small room behind a cracked wall. The crack always faces the camera, so there is something to notice. */
+    private placeSecret() {
+        const w = this.width, reach = this.flood(Math.floor(this.spawnX / TILE), Math.floor(this.spawnY / TILE)), at = (x: number, y: number) => ({ x: (x + 0.5) * TILE, y: (y + 0.5) * TILE });
+        for (let t = 0; t < 1500; t++) {
+            const x = 4 + Math.floor(rnd() * (w - 8)), y = 4 + Math.floor(rnd() * (w - 8)), up = rnd() < 0.5, dx = up ? 0 : -1, dy = up ? -1 : 0;
+            if (this.tiles[y][x] !== WALL || this.tiles[y - dy][x - dx] !== FLOOR || reach[(y - dy) * w + x - dx] < 0) continue;
+            const cx = x + dx * 2, cy = y + dy * 2; let solid = cx > 2 && cy > 2 && cx < w - 3 && cy < w - 3;
+            for (let yy = cy - 2; yy <= cy + 2 && solid; yy++) for (let xx = cx - 2; xx <= cx + 2; xx++) if (this.tiles[yy][xx] !== WALL) { solid = false; break; }
+            if (!solid) continue;
+            const look = pick(['garden', 'astral', 'golden', 'spectral']); for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) { this.tiles[cy + yy][cx + xx] = FLOOR; this.biomeMap[cy + yy][cx + xx] = look; }
+            this.tiles[y][x] = CRACKED; this.cracks.push({ x, y });
+            this.entities.push({ ...at(cx, cy), type: 'chest', isSpecial: true, inventory: [goldPile(Math.round((60 + rnd() * 60) * (1 + this.depth * 0.3))), ...getRandomLoot(this.depth + 1, 700 + this.depth * 110, 2, false, 1)], dead: false });
+            const first = this.entities.length - 1, extra = rnd(), corner = at(cx + dx - dy, cy + dy - dx);
+            if (extra < 0.25) this.entities.push({ ...corner, type: 'shrine', dead: false }); else if (extra < 0.45) this.entities.push({ ...corner, type: 'well', dead: false, uses: 3 }); else if (extra < 0.65) this.entities.push({ ...corner, type: 'fountain', dead: false }); else if (extra < 0.8) this.entities.push({ ...corner, type: 'chest', inventory: [getRandomSpellbook()], dead: false });
+            for (let i = first; i < this.entities.length; i++) this.entities[i].hidden = true;
+            return;
+        }
     }
 
     /** A sealed 3x3 treasure room dug out of solid rock, with one locked door. */
     private placeVault() {
+        // Caves can leave a lone tile cut off from everything, and a tunnel to one of those would lead nowhere.
+        const reach = this.flood(Math.floor(this.spawnX / TILE), Math.floor(this.spawnY / TILE));
         for (let t = 0; t < 400; t++) {
             const vx = 4 + Math.floor(rnd() * (this.width - 8)), vy = 4 + Math.floor(rnd() * (this.height - 9));
             let solid = true;
@@ -284,7 +320,7 @@ export class Level {
             let end = -1;
             for (let i = 0; i < q.length && end < 0; i++) {
                 const c = q[i], cx = c % w, cy = (c / w) | 0;
-                if (this.tiles[cy][cx] === FLOOR) { end = c; break; }
+                if (this.tiles[cy][cx] === FLOOR && reach[c] >= 0) { end = c; break; }
                 for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
                     const nx = cx + dx, ny = cy + dy, n = ny * w + nx;
                     if (nx < 1 || ny < 1 || nx >= this.width - 1 || ny >= this.height - 1 || prev.has(n)) continue;
@@ -340,8 +376,15 @@ export class Level {
             const c = opts.companion(), s = c && spot(shuffled[1] || shop);
             if (c && s) this.entities.push({ ...c, x: s.x, y: s.y });
         }
-        if (rnd() < 0.65) { const s = spot(shuffled[2] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'shrine', dead: false }); }
-        if (boss || rnd() < 0.45) { const s = spot(boss ? start : shuffled[3] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'fountain', dead: false }); }
+        const kind = opts.path?.kind;
+        if (kind === 'market') for (let i = 0; i < 2; i++) { const s = spot(i ? shuffled[1] || shop : shop); if (s) this.spawnMerchant(s.tx, s.ty, opts.sandbox); }
+        if (kind === 'market' || rnd() < 0.65) { const s = spot(shuffled[2] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'shrine', dead: false }); }
+        // Puzzles claim their room before anything else can sit down in it.
+        const kinds = shuffle(['runes', 'mirrors', 'face']); let puzzles = d < 2 ? 0 : kind === 'riddle' ? 2 : rnd() < 0.42 ? 1 : 0;
+        for (const r of shuffle(others.filter(o => o !== shop))) { if (!puzzles) break; const k = kinds.find(q => placePuzzle(this, q, d * 10 + puzzles, r, () => spot(r), taken)); if (k) { kinds.splice(kinds.indexOf(k), 1); puzzles--; } }
+        // Someone who took a wrong turn a long time ago.
+        if (rnd() < 0.62) { const s = spot(shuffled[shuffled.length - 1] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'folk', lost: true, name: pick(FOLK_NAMES), trade: pick(FOLK_TRADES), color: pick(['#c98a5a', '#7a9ac0', '#b06a8a', '#8ab07a', '#c0a85a', '#8a7ac0']), text: pick(LOST_LINES), dead: false }); }
+        if (boss || kind === 'quiet' || rnd() < 0.45) { const s = spot(boss ? start : shuffled[3] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'fountain', dead: false }); }
 
         // Monsters come in packs that suit the local biome.
         const budget = Math.round(Math.min(9 + d * 2, 34) * rules.count);
@@ -363,8 +406,8 @@ export class Level {
         }
         // Rarer sights: a sleeping treasure imp, a wishing well, a tear in the world.
         if (d > 1 && rnd() < 0.22) { const s = spot(pick(others.length ? others : [start])); if (s) this.entities.push(this.makeEnemy(s.x, s.y, 'Treasure Imp')); }
-        if (rnd() < 0.3) { const s = spot(shuffled[4] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'well', dead: false, uses: 3 }); }
-        if (d > 1 && rnd() < 0.38) { const s = spot(shuffled[5] || pick(others.length ? others : [start])); if (s) this.entities.push({ x: s.x, y: s.y, type: 'rift', secret: d >= 5 && rnd() < 0.34, dead: false }); }
+        if (kind === 'market' || rnd() < 0.3) { const s = spot(shuffled[4] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'well', dead: false, uses: 3 }); }
+        for (let i = kind === 'rift' ? 2 : d > 1 && rnd() < 0.38 ? 1 : 0; i > 0; i--) { const s = spot(shuffled[4 + i] || pick(others.length ? others : [start])); if (s) this.entities.push({ x: s.x, y: s.y, type: 'rift', secret: d >= 5 && rnd() < 0.34, dead: false }); }
         // The vault key is always on this floor, in the hands of something that will fight for it.
         if (this.hasVault) {
             const foes = this.entities.filter(e => e.type === 'enemy' && e.boss === undefined && !e.disguised && e.enemyType !== 'Treasure Imp');
@@ -372,7 +415,7 @@ export class Level {
             else { const s = spot(shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'item_drop', item: { ...ITEM_POOL['vault_key'] }, dead: false }); }
         }
 
-        for (let i = 0; i < 4 + Math.min(3, Math.floor(d / 3)); i++) { const s = spot(pick(others.length ? others : [start]), true); if (s) this.entities.push({ x: s.x, y: s.y, type: 'chest', inventory: [goldPile(Math.round((25 + rnd() * 45) * (1 + d * 0.3))), ...getRandomLoot(d, 500 + d * 60)], dead: false }); }
+        for (let i = 0; i < 4 + Math.min(3, Math.floor(d / 3)) + (kind === 'treasure' ? 3 : 0); i++) { const s = spot(pick(others.length ? others : [start]), true); if (s) this.entities.push({ x: s.x, y: s.y, type: 'chest', inventory: [goldPile(Math.round((25 + rnd() * 45) * (1 + d * 0.3))), ...getRandomLoot(d, 500 + d * 60)], dead: false }); }
         for (let i = 0; i < 14 + d; i++) { const s = spot(pick(this.rooms), true); if (s) this.entities.push({ x: s.x, y: s.y, type: 'barrel', hp: 1, maxHp: 1, dead: false, explosive: rnd() < 0.2 }); }
         for (let i = 0; i < Math.min(2 + d, 10); i++) {
             const r = pick(others.length ? others : [start]), s = r !== shop && spot(r);
@@ -409,7 +452,7 @@ export class Level {
         return {
             depth: this.depth, size: this.width, tiles: rows(this.tiles), fog: rows(this.fog).replace(/2/g, '1'),
             biomes: this.biomeMap.map(r => r.map(b => biomes.indexOf(b).toString(36)).join('')).join(''),
-            hazard: this.hazard.join(''), omen: this.omen,
+            hazard: this.hazard.join(''), omen: this.omen, path: this.path, weather: this.weather,
             entities: this.entities.filter(e => !e.dead && e.type !== 'mirror_image').map(e => e.god ? { ...e, inventory: [] } : Object.fromEntries(Object.entries(e).filter(([, v]) => typeof v !== 'object' || v === null || Array.isArray(v) || v.id || v.weapon !== undefined))),
             torches: this.torches, pins: this.pins, spawn: [this.spawnX, this.spawnY], hasVault: this.hasVault, bossAlive: this.bossAlive
         };
@@ -419,9 +462,10 @@ export class Level {
         for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
             const i = y * n + x;
             l.tiles[y][x] = +s.tiles[i]; l.fog[y][x] = +s.fog[i]; l.biomeMap[y][x] = biomes[parseInt(s.biomes[i], 36)] || 'crypt';
+            if (l.tiles[y][x] === CRACKED) l.cracks.push({ x, y });
         }
         if (s.hazard) for (let i = 0; i < n * n; i++) l.hazard[i] = +s.hazard[i];
-        l.omen = s.omen || null;
+        l.omen = s.omen || null; l.path = s.path || null; l.weather = s.weather || 'clear';
         l.entities = s.entities.map((e: any) => e.god ? { ...e, inventory: Level.godStock() } : e);
         l.torches = s.torches; l.pins = s.pins || []; [l.spawnX, l.spawnY] = s.spawn; l.hasVault = s.hasVault; l.bossAlive = s.bossAlive;
         return l;

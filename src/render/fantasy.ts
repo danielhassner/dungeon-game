@@ -13,7 +13,7 @@ const seeded = (s: number) => () => (s = (s * 16807) % 2147483647) / 2147483647;
 const skies = new Map<string, HTMLCanvasElement>();
 const SKY: Record<string, [string, string, string]> = {
     crypt: ['#0b0f26', '#3a3f8a', '#7a4d9e'], ruins: ['#08161c', '#1f6a62', '#8fae5a'], magma: ['#1a0709', '#8a2a1a', '#e0782a'], frozen: ['#07142a', '#2a6fae', '#a5e4ff'], void: ['#0b0418', '#4a1a8a', '#c04ae0'], golden: ['#171007', '#8a5a1a', '#ffcf6a'],
-    library: ['#0a0f20', '#3a4a9a', '#c08a5a'], sewers: ['#05130f', '#1a6a4a', '#8ae06a'], workshop: ['#140d0b', '#7a4022', '#e0a05a'], prison: ['#0a0b16', '#3a3f6a', '#7f6aae'], spectral: ['#061521', '#1f6a8f', '#9ff0ff'], garden: ['#0a1030', '#7a3a9e', '#ff9ae0'], astral: ['#060a24', '#3a4ad0', '#e08aff'],
+    library: ['#0a0f20', '#3a4a9a', '#c08a5a'], sewers: ['#05130f', '#1a6a4a', '#8ae06a'], workshop: ['#140d0b', '#7a4022', '#e0a05a'], prison: ['#0a0b16', '#3a3f6a', '#7f6aae'], spectral: ['#061521', '#1f6a8f', '#9ff0ff'], garden: ['#0a1030', '#7a3a9e', '#ff9ae0'], astral: ['#060a24', '#3a4ad0', '#e08aff'], haven: ['#141236', '#7a4a9e', '#ffb07a'],
 };
 /** A nebula, painted once for every biome. */
 export function nebula(biome: string) {
@@ -100,11 +100,11 @@ export interface Prop { kind: string; glow?: string; r?: number; }
 const GROWS: Record<string, Prop[]> = {
     none: [{ kind: 'candles', glow: '#ffc46a', r: 95 }, { kind: 'bones' }], moss: [{ kind: 'fern' }, { kind: 'shroom', glow: '#8ff0a0', r: 80 }], lava: [{ kind: 'shard', glow: '#ff6a2a', r: 80 }], frost: [{ kind: 'crystal', glow: '#9fe4ff', r: 85 }], void: [{ kind: 'floater', glow: '#a56aff', r: 90 }],
     gold: [{ kind: 'candles', glow: '#ffd98a', r: 100 }, { kind: 'vase' }], books: [{ kind: 'stack' }, { kind: 'candles', glow: '#ffc46a', r: 95 }], toxic: [{ kind: 'shroom', glow: '#a5f05a', r: 85 }], gears: [{ kind: 'lamp', glow: '#ffb35a', r: 90 }], chains: [{ kind: 'bones' }, { kind: 'candles', glow: '#8fa8ff', r: 80 }],
-    stars: [{ kind: 'lily', glow: '#9ff0ff', r: 95 }], garden: [{ kind: 'flowers', glow: '#ff9ae0', r: 70 }, { kind: 'shroom', glow: '#8dffe0', r: 100 }, { kind: 'tree', glow: '#ffb3e6', r: 170 }, { kind: 'grass' }], astral: [{ kind: 'crystal', glow: '#b48aff', r: 100 }, { kind: 'lily', glow: '#ffd98a', r: 95 }, { kind: 'floater', glow: '#8fb4ff', r: 90 }],
+    haven: [{ kind: 'grass' }, { kind: 'flowers', glow: '#ffd98a', r: 60 }, { kind: 'grass' }, { kind: 'flowers', glow: '#ff9ae0', r: 60 }, { kind: 'fern' }], stars: [{ kind: 'lily', glow: '#9ff0ff', r: 95 }], garden: [{ kind: 'flowers', glow: '#ff9ae0', r: 70 }, { kind: 'shroom', glow: '#8dffe0', r: 100 }, { kind: 'tree', glow: '#ffb3e6', r: 170 }, { kind: 'grass' }], astral: [{ kind: 'crystal', glow: '#b48aff', r: 100 }, { kind: 'lily', glow: '#ffd98a', r: 95 }, { kind: 'floater', glow: '#8fb4ff', r: 90 }],
 };
 /** What, if anything, grows on this tile. Always the same answer for the same tile. */
 export function propAt(decor: string, x: number, y: number, beside: boolean): Prop | null {
-    const h = tileHash(x, y, 21), lush = decor === 'garden' ? 2.3 : decor === 'astral' || decor === 'stars' ? 1.4 : 1; if (h > (beside ? 0.15 : 0.035) * lush) return null;
+    const h = tileHash(x, y, 21), lush = decor === 'garden' ? 2.3 : decor === 'haven' ? 5 : decor === 'astral' || decor === 'stars' ? 1.4 : 1; if (h > (beside ? 0.15 : 0.035) * lush) return null;
     const list = GROWS[decor] || GROWS.none; const p = list[Math.floor(tileHash(x, y, 22) * list.length)]; return p.kind === 'tree' && tileHash(x, y, 23) > 0.5 ? list[0] : p;
 }
 export function drawProp(c: C, p: Prop, x: number, y: number, t: number) {
@@ -133,7 +133,7 @@ export function drawProp(c: C, p: Prop, x: number, y: number, t: number) {
 const MOTE: Record<string, { col: string[]; rise: number; drift: number; size: number; shape: 'dot' | 'petal' | 'flake' | 'page' | 'bug'; n: number }> = {
     none: { col: ['#ffe0b0'], rise: 5, drift: 9, size: 1.3, shape: 'dot', n: 26 }, moss: { col: ['#d8ff8a', '#ffe98a'], rise: 4, drift: 20, size: 2, shape: 'bug', n: 30 }, lava: { col: ['#ff8a3a', '#ffcf5a'], rise: 52, drift: 16, size: 1.8, shape: 'dot', n: 46 }, frost: { col: ['#ffffff', '#d5f1ff'], rise: -30, drift: 14, size: 2, shape: 'flake', n: 60 },
     void: { col: ['#c08aff', '#7a5cff'], rise: 16, drift: 10, size: 1.8, shape: 'dot', n: 34 }, gold: { col: ['#ffe48a'], rise: 8, drift: 8, size: 1.7, shape: 'dot', n: 32 }, books: { col: ['#f3e7c8'], rise: 7, drift: 22, size: 4, shape: 'page', n: 13 }, toxic: { col: ['#b9ff7a'], rise: 20, drift: 7, size: 2, shape: 'dot', n: 28 }, gears: { col: ['#ffb35a'], rise: 26, drift: 12, size: 1.4, shape: 'dot', n: 24 },
-    chains: { col: ['#aab4e8'], rise: 4, drift: 8, size: 1.3, shape: 'dot', n: 22 }, stars: { col: ['#c8f7ff', '#ffffff'], rise: 14, drift: 12, size: 2, shape: 'bug', n: 38 }, garden: { col: ['#ffb3e2', '#ffd9f1', '#fff2b0'], rise: -20, drift: 32, size: 3.6, shape: 'petal', n: 46 }, astral: { col: ['#ffffff', '#c9b3ff', '#ffe3a8'], rise: 11, drift: 9, size: 2.1, shape: 'bug', n: 54 },
+    haven: { col: ['#ffe9a8', '#ffd98a', '#ffc3e0'], rise: 5, drift: 24, size: 2.1, shape: 'bug', n: 40 }, chains: { col: ['#aab4e8'], rise: 4, drift: 8, size: 1.3, shape: 'dot', n: 22 }, stars: { col: ['#c8f7ff', '#ffffff'], rise: 14, drift: 12, size: 2, shape: 'bug', n: 38 }, garden: { col: ['#ffb3e2', '#ffd9f1', '#fff2b0'], rise: -20, drift: 32, size: 3.6, shape: 'petal', n: 46 }, astral: { col: ['#ffffff', '#c9b3ff', '#ffe3a8'], rise: 11, drift: 9, size: 2.1, shape: 'bug', n: 54 },
 };
 export function drawMotes(c: C, decor: string, cx: number, cy: number, hw: number, hh: number, t: number) {
     const m = MOTE[decor] || MOTE.none, W = hw * 2 + 120, H = hh * 2 + 120;
