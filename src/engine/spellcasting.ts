@@ -29,6 +29,7 @@ export function castSpell(game: Game, p: Player, id: string, at: { x: number; y:
 
     if (s.type === 'projectile') {
         game.shoot(p.x, p.y, a, s.id, p, s.damage + (s.damage > 0 ? p.level * 5 : 0), s.color, s.projectileShape, s.effect, { spell: true, pierce: s.id === 'prismatic_ray', speed: s.id === 'fireball' || s.id === 'living_bomb' ? 550 : 800 });
+        if (p.has('echo') && s.damage > 0 && s.id !== 'living_bomb') for (const o of [-0.2, 0.2]) fx.after(0.12, () => game.shoot(p.x, p.y, a + o, s.id, p, (s.damage + p.level * 5) * 0.4, s.color, s.projectileShape, s.effect, { spell: true, proc: true, speed: 760 }));
         return s.cooldown;
     }
 

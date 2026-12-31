@@ -1,12 +1,22 @@
 import '@fontsource/pirata-one';
 import '@fontsource/medievalsharp';
 import '../style.css';
+import { CLASSES, DIFFICULTIES, FAMILIARS, TWISTS } from './data/classes';
+import { POWERS } from './data/powers';
+import { SPELL_DB } from './data/spells';
+import { MELEE_ABILITY_DB } from './data/skills';
 import { audio } from './engine/Audio';
 import { Game, type GameOptions } from './engine/Game';
 import { clearSave, loadRecords, loadSave, loadSettings } from './engine/save';
+import { Pads } from './engine/Pads';
+import { buyClass, dailyFor, profile, saveProfile } from './engine/profile';
+import { drawFamiliar } from './render/fantasy';
+import { weaponClass } from './data/items';
 import { drawHero } from './render/sprites';
-import { $, confirmBox } from './ui/dom';
+import { chronicle, openSanctum } from './ui/Chronicle';
+import { $, button, confirmBox, el, esc } from './ui/dom';
 import { drawHall } from './ui/hall';
+import { PadMenu } from './ui/PadMenu';
 import { settings } from './ui/Settings';
 
 const { master, music, sfx } = loadSettings();
@@ -14,7 +24,7 @@ audio.settings = { master, music, sfx };
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => audio.unlock());
 document.addEventListener('visibilitychange', () => { if (document.hidden) document.title = 'The dungeon waits...'; else document.title = "Baldur's Gate: Forbidden Dungeon"; });
 
-let game: Game | null = null, sandbox = false, color = '#f39c12';
+let game: Game | null = null, sandbox = false, color = '#f39c12', classId = 'wanderer', difficulty = 'normal';
 
 // ── Starting a run ─────────────────────────────────────────────────────────
 async function launch(opts: GameOptions) {
@@ -27,17 +37,41 @@ function drawHome() {
     const s = loadSave(), r = loadRecords();
     $('load-btn').hidden = $('quit-btn').hidden = !s;
     if (s) $('save-info').textContent = `${s.hero.name} · level ${s.hero.level} · floor ${s.currentDepth}`;
-    $('records').textContent = r.depth ? `Deepest floor ${r.depth} · Most kills ${r.kills}${r.victories ? ` · Victories ${r.victories}` : ''}` : '';
+    $('records').textContent = [r.depth ? `Deepest floor ${r.depth} · Most kills ${r.kills}${r.victories ? ` · Victories ${r.victories}` : ''}` : '', profile.embers ? `🔥 ${profile.embers} embers` : ''].filter(Boolean).join(' · ');
+    const d = dailyFor(), best = profile.daily[d.date], going = loadSave('daily')?.daily?.date === d.date;
+    $('daily-info').textContent = `${CLASSES[d.classId].name} · ${d.twists.map(t => TWISTS[t].name).join(' + ')}${going ? ' · in progress' : best ? ` · best: floor ${best.floor}` : ''}`;
 }
-const showPicker = (isSandbox: boolean) => { sandbox = isSandbox; $('home-view').hidden = true; $('color-picker-overlay').hidden = false; setColor('#f39c12'); drawWheel(); };
+const showPicker = (isSandbox: boolean) => { sandbox = isSandbox; $('home-view').hidden = true; $('color-picker-overlay').hidden = false; setColor(CLASSES[classId].color); drawWheel(); drawCreator(); };
+
+// ── Hero creation ──────────────────────────────────────────────────────────
+function drawCreator() {
+    const list = $('class-list'), side = $('class-detail'), c = CLASSES[classId], owned = (id: string) => sandbox || profile.classes.includes(id); list.innerHTML = '';
+    for (const k of Object.values(CLASSES)) {
+        const b = el('button', `class-card ${k.id === classId ? 'on' : ''} ${owned(k.id) ? '' : 'locked'}`, `<span>${k.icon}</span><div><b>${esc(k.name)}</b><small>${owned(k.id) ? esc(k.tag) : `🔥 ${k.cost} embers`}</small></div>`); b.style.setProperty('--c', k.color);
+        b.onclick = () => { classId = k.id; audio.play('ui'); setColor(k.color); drawCreator(); }; list.append(b);
+    }
+    const start = [...c.spells.map(s => SPELL_DB[s]), ...(c.skill ? [MELEE_ABILITY_DB[c.skill]] : [])];
+    side.innerHTML = `<p class="class-story">${esc(c.story)}</p><p><b>❤️ ${c.hp}</b> · ${start.map(s => `${s.icon} ${esc(s.name)}`).join(' · ')}</p><p><b>${esc(c.trait)}.</b> ${esc(POWERS[c.power])}</p><p><b>${c.ultimate.icon} ${esc(c.ultimate.name)}.</b> ${esc(c.ultimate.desc)}</p>`;
+    const chips = (box: HTMLElement, items: { id: string; icon: string; name: string; tip: string; on: boolean; off?: boolean }[], pick: (id: string) => void) => { box.innerHTML = ''; items.forEach(i => { const b = button(`${i.icon} ${i.name}`, () => { audio.play('ui'); pick(i.id); drawCreator(); }, `pick ${i.on ? 'on' : ''}`); b.title = i.tip; b.disabled = !!i.off; box.append(b); }); };
+    chips($('difficulty-list'), Object.values(DIFFICULTIES).map(d => ({ id: d.id, icon: d.icon, name: d.name, tip: d.desc, on: d.id === difficulty })), id => { difficulty = id; }); $('difficulty-desc').textContent = DIFFICULTIES[difficulty].desc;
+    chips($('familiar-list'), [{ id: '', icon: '·', name: 'None', tip: '', on: !profile.familiar }, ...Object.values(FAMILIARS).filter(f => sandbox || profile.familiars.includes(f.id)).map(f => ({ id: f.id, icon: f.icon, name: f.name, tip: f.desc, on: profile.familiar === f.id }))], id => { profile.familiar = id || null; saveProfile(); });
+    if ($('familiar-list').children.length === 1) $('familiar-list').append(el('span', 'hint', 'Find friends in the Sanctum'));
+    const go = $<HTMLButtonElement>('color-confirm-btn'); go.textContent = owned(classId) ? 'DESCEND' : `UNLOCK FOR 🔥 ${c.cost}`; go.disabled = !owned(classId) && profile.embers < c.cost;
+}
 
 $('start-btn').onclick = () => { if (loadSave()) confirmBox('Starting a new adventure replaces the saga you have saved.', 'Start over', () => showPicker(false)); else showPicker(false); };
 $('sandbox-btn').onclick = () => showPicker(true);
 $('load-btn').onclick = () => { const save = loadSave(); if (save) void launch({ save }); };
+$('daily-btn').onclick = () => { const d = dailyFor(), s = loadSave('daily'); if (s?.daily?.date === d.date) void launch({ save: s }); else void launch({ daily: d, color: CLASSES[d.classId].color }); };
+$('sanctum-btn').onclick = () => openSanctum(drawHome);
+$('chronicle-btn').onclick = () => chronicle.open(null);
 $('controls-btn').onclick = () => settings.open(null);
 $('quit-btn').onclick = () => confirmBox('Abandon your saved saga? It cannot be brought back.', 'Abandon it', () => { clearSave(); drawHome(); });
 $('color-back-btn').onclick = () => { $('color-picker-overlay').hidden = true; $('home-view').hidden = false; };
-$('color-confirm-btn').onclick = () => void launch({ sandbox, color, name: $<HTMLInputElement>('hero-name').value.trim() });
+$('color-confirm-btn').onclick = () => {
+    if (!sandbox && !profile.classes.includes(classId)) { if (buyClass(classId)) { audio.play('boon'); drawCreator(); } else audio.play('deny'); return; }
+    void launch({ sandbox, color, classId, difficulty, familiar: profile.familiar, seed: $<HTMLInputElement>('seed-input').value.trim() || undefined, name: $<HTMLInputElement>('hero-name').value.trim() });
+};
 $('hero-name').onkeydown = e => { if (e.key === 'Enter') $('color-confirm-btn').click(); };
 
 // ── Aura wheel ─────────────────────────────────────────────────────────────
@@ -69,9 +103,12 @@ const preview = $<HTMLCanvasElement>('hero-preview-canvas');
     const c = preview.getContext('2d')!, w = preview.width, h = preview.height, col = color === 'rainbow' ? `hsl(${(t / 15) % 360}, 95%, 60%)` : color;
     if (color === 'rainbow') { $('color-hex-display').textContent = 'RAINBOW'; $('color-wheel-wrapper').style.setProperty('--aura', col); }
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h);
+    const halo = c.createRadialGradient(w / 2, h * 0.52, 10, w / 2, h * 0.52, w * 0.5); halo.addColorStop(0, `${col.startsWith('#') ? `${col}66` : 'rgba(255,255,255,.3)'}`); halo.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = halo; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 16; i++) { const k = (t / 5200 + i / 16) % 1, a = i * 2.4 + t / 2600, r = 60 + i * 9; c.globalAlpha = Math.sin(k * Math.PI) * 0.8; c.fillStyle = i % 3 ? col : '#fff'; c.beginPath(); c.arc(w / 2 + Math.cos(a) * r, h - 40 - k * h * 0.85, 1.6 + (i % 3), 0, 7); c.fill(); } c.globalAlpha = 1;
     c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.ellipse(w / 2, h - 46, 92, 30, 0, 0, 7); c.fill(); c.strokeStyle = col; c.lineWidth = 6; c.beginPath(); c.ellipse(w / 2, h - 46, 112, 38, 0, 0, 7); c.stroke();
     c.setTransform(5, 0, 0, 5, w / 2, h - 46);
-    drawHero(c, { t: t / 1000, walk: t / 190, moving: true, swing: 0, wind: 0, color: col, flash: false, boss: false }, { role: '', armor: '#7b6248', weapon: 'dagger', weaponColor: '#b4b8c0', helm: false }, 0.5, false, false);
+    drawHero(c, { t: t / 1000, walk: t / 190, moving: true, swing: 0, wind: 0, color: col, flash: false, boss: false }, { role: '', classId, armor: CLASSES[classId].gear.chestplate ? '#77706a' : '#7b6248', weapon: weaponClass(CLASSES[classId].gear.weapon || { name: 'dagger' }).kind, weaponColor: '#b4b8c0', helm: false }, 0.5, false, false);
+    if (profile.familiar) { c.setTransform(3.4, 0, 0, 3.4, w * 0.17 + Math.sin(t / 900) * 8, h * 0.36 + Math.cos(t / 700) * 8); drawFamiliar(c, profile.familiar, t / 1000, 1); }
 })(0);
 
 // ── Home screen scenery ────────────────────────────────────────────────────
@@ -85,6 +122,15 @@ const spawnBat = () => {
     b.animate(fr, { duration }).onfinish = () => b.remove();
 };
 setInterval(spawnBat, 2600);
+
+// ── Controller on the home screen ──────────────────────────────────────────
+const pads = new Pads(), padMenu = new PadMenu(); let padTime = 0;
+(function padLoop(t: number) {
+    if (game) return; requestAnimationFrame(padLoop); const dt = (t - padTime) / 1000; padTime = t; if (!pads.poll() || !pads.first) return;
+    padMenu.update(pads.first, dt, () => { if (chronicle.isOpen) chronicle.close(); else if (settings.isOpen) settings.close(); else if (!$('sanctum-panel').hidden) $('close-sanctum').click(); else if (!$('confirm-box').hidden) $('confirm-box').hidden = true; else if (!$('color-picker-overlay').hidden) $('color-back-btn').click(); });
+})(0);
+
+for (let i = 0; i < 26; i++) { const m = el('i'); m.style.cssText = `left:${Math.random() * 100}%;top:${30 + Math.random() * 70}%;--s:${2 + Math.random() * 4}px;--d:${8 + Math.random() * 12}s;--c:${['#ffd98a', '#b9a4ff', '#8fe4ff', '#ffb3e2'][i % 4]};animation-delay:-${Math.random() * 20}s`; $('motes').append(m); }
 
 // ── Boot ───────────────────────────────────────────────────────────────────
 drawHome();

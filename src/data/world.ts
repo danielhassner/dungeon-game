@@ -17,8 +17,15 @@ export const BIOME_DB: Record<string, Biome> = {
     'sewers': { name: 'Dank Sewers', floor: '#4a5c50', wall: '#3e4f47', enemyPool: ['Plague Rat', 'Hydromancer'], decor: 'toxic', accent: '#62e07a', light: '#9dffa8' },
     'workshop': { name: 'Mechanical Workshop', floor: '#625651', wall: '#54483f', enemyPool: ['Clockwork Soldier', 'Scrap Drone'], decor: 'gears', accent: '#d98a4a', light: '#ffb273' },
     'prison': { name: 'Obsidian Prison', floor: '#434350', wall: '#34343f', enemyPool: ['Chain Fiend', 'Shadow Guard'], decor: 'chains', accent: '#8a8a9a', light: '#ff8f6b' },
-    'spectral': { name: 'Spectral Plane', floor: '#3f5d73', wall: '#33506a', enemyPool: ['Banshee', 'Phantasm'], decor: 'stars', accent: '#c8f4ff', light: '#8df0ff' }
+    'spectral': { name: 'Spectral Plane', floor: '#3f5d73', wall: '#33506a', enemyPool: ['Banshee', 'Phantasm'], decor: 'stars', accent: '#c8f4ff', light: '#8df0ff' },
+    'garden': { name: 'Moonlit Garden', floor: '#44604f', wall: '#3d5560', enemyPool: ['Thornling', 'Dream Moth'], decor: 'garden', accent: '#ff9ae0', light: '#b8ffd9' },
+    'astral': { name: 'Astral Sea', floor: '#3a3f7a', wall: '#34366b', enemyPool: ['Star Jelly', 'Astral Sentinel'], decor: 'astral', accent: '#9fc4ff', light: '#a6b4ff' }
 };
+
+/** Ground you should not stand on. `none` is 0, so the numbers can be saved as one digit per tile. */
+export const HAZARD = { none: 0, lava: 1, ice: 2, poison: 3, rift: 4 } as const;
+export const HAZARD_OF: Record<string, number> = { lava: HAZARD.lava, frost: HAZARD.ice, toxic: HAZARD.poison, void: HAZARD.rift, astral: HAZARD.rift };
+export const HAZARD_NAME = ['', 'Lava', 'Slippery ice', 'Poison water', 'A rift'];
 
 export interface EnemyDef {
     color: string; hp: number; spd: number; dmg: number; size: number; look: string;
@@ -54,11 +61,23 @@ export const ENEMY_DB: Record<string, EnemyDef> = {
     'Phantasm': { color: '#8fb8c9', hp: 0.85, spd: 220, dmg: 1, size: 1, look: 'ghost' },
     'Ghoul': { color: '#9aa06a', hp: 1.2, spd: 210, dmg: 1.2, size: 1.05, look: 'zombie' },
     'Earth Golem': { color: '#7d8790', hp: 2.3, spd: 90, dmg: 1.7, size: 1.4, look: 'golem' },
+    'Thornling': { color: '#6fae5a', hp: 1.3, spd: 165, dmg: 1.1, size: 1.1, look: 'treant' },
+    'Dream Moth': { color: '#e6b8ff', hp: 0.75, spd: 215, dmg: 0.7, size: 1, look: 'moth', keep: 230 },
+    'Star Jelly': { color: '#8fd8ff', hp: 0.9, spd: 130, dmg: 0.8, size: 1.1, look: 'jelly', keep: 250 },
+    'Astral Sentinel': { color: '#7f8cff', hp: 2, spd: 120, dmg: 1.6, size: 1.35, look: 'golem', xp: 1.6 },
+    'Treasure Imp': { color: '#ff9a4a', hp: 2.4, spd: 330, dmg: 0, size: 0.95, look: 'imp', xp: 2, gold: 12 },
+};
+/** Where each monster lives, for the bestiary. */
+export const MONSTER_NOTES: Record<string, string> = {
+    'Skeleton': 'Remembers how to swing a sword. Not why.', 'Zombie': 'Sometimes gets back up. Give it a moment.', 'Ogre': 'Slams the ground. Step out of the circle.', 'Magma Ogre': 'Leaves burning ground behind.', 'Slime': 'Splits in two when it dies.', 'Giant Spider': 'Its web pins you in place.',
+    'Fire Elemental': 'Freeze it first, then laugh.', 'Frost Golem': 'Slow, heavy, and surprisingly polite about it.', 'Ice Wraith': 'Its shards slow you down.', 'Wraith': 'Drinks your life up close.', 'Void Reaver': 'Appears behind you. Always behind you.', 'Cultist': 'Its bolts weaken your arm.', 'Mimic': 'Not a chest.', 'Gold Golem': 'Worth its weight.', 'Lich': 'Calls the dead. Reach it first.', 'Animated Tome': 'Overdue since the last age.',
+    'Plague Rat': 'Never just one.', 'Hydromancer': 'Pushes you around, often into something worse.', 'Clockwork Soldier': 'Charges in straight lines.', 'Scrap Drone': 'Explodes. Run.', 'Chain Fiend': 'Pulls you in. Dodge the chain.', 'Shadow Guard': 'Was loyal once.', 'Banshee': 'Her scream scatters your thoughts.', 'Phantasm': 'Half here.', 'Ghoul': 'Fast when hungry. Always hungry.', 'Earth Golem': 'A hill with opinions.',
+    'Thornling': 'A rose bush that went to war.', 'Dream Moth': 'Its dust makes your head swim.', 'Star Jelly': 'Drifted in from the sky below.', 'Astral Sentinel': 'Built to guard a star that has gone out.', 'Treasure Imp': 'Runs away with your gold. Catch it before its portal opens.',
 };
 
 export interface BossDef {
     name: string; title: string; look: string; color: string; hp: number; dmg: number; spd: number; size: number;
-    minion: string; biome: string; attacks: ('slam' | 'nova' | 'charge' | 'summon' | 'rain' | 'spiral' | 'blink')[]; intro: string;
+    minion: string; biome: string; attacks: ('slam' | 'nova' | 'charge' | 'summon' | 'rain' | 'spiral' | 'blink' | 'breath' | 'gaze')[]; intro: string;
 }
 export const BOSS_EVERY = 3;
 export const FINAL_DEPTH = 12;
@@ -68,9 +87,15 @@ export const BOSSES: BossDef[] = [
     { name: 'Ignarok', title: 'The Molten Colossus', look: 'golem', color: '#ff6a2a', hp: 11, dmg: 1.9, spd: 115, size: 2.4, minion: 'Fire Elemental', biome: 'magma', attacks: ['slam', 'rain', 'nova'], intro: '“BURN. BURN. BURN.”' },
     { name: 'Vael\'Zhur', title: 'The Hollow Archlich', look: 'lich', color: '#b98bff', hp: 11, dmg: 1.7, spd: 150, size: 2.1, minion: 'Animated Tome', biome: 'library', attacks: ['spiral', 'blink', 'summon', 'nova'], intro: '“I have read your ending, little one.”' },
     { name: 'Xul\'thaen', title: 'Sovereign of the Void', look: 'reaver', color: '#8a3cff', hp: 15, dmg: 2, spd: 190, size: 2.4, minion: 'Void Reaver', biome: 'void', attacks: ['blink', 'spiral', 'charge', 'rain', 'nova'], intro: '“The dungeon was never forbidden. It was a warning.”' },
+    { name: 'Aurelith', title: 'The Star Dragon', look: 'dragon', color: '#7fb4ff', hp: 16, dmg: 2, spd: 165, size: 2.2, minion: 'Star Jelly', biome: 'astral', attacks: ['breath', 'charge', 'rain', 'nova', 'breath'], intro: '“I ate the last sky. Yours looks delicious.”' },
+    { name: 'Oneiros', title: 'The Dreaming Eye', look: 'eye', color: '#ff8ae0', hp: 12, dmg: 1.8, spd: 105, size: 2.2, minion: 'Dream Moth', biome: 'garden', attacks: ['gaze', 'spiral', 'blink', 'nova', 'gaze'], intro: '“You are the dream it was having.”' },
 ];
+/** Only met inside a rift, never on the stairs. */
+export const SECRET_BOSS = 5;
 export const isBossDepth = (d: number) => d % BOSS_EVERY === 0;
-export const bossFor = (d: number) => BOSSES[(d / BOSS_EVERY - 1) % BOSSES.length];
+/** The first four guard floors 3 to 12. After that the Star Dragon joins the rotation. */
+export const bossIndex = (d: number) => { const i = d / BOSS_EVERY - 1; return i < 4 ? i : [4, 0, 1, 2, 3][(i - 4) % 5]; };
+export const bossFor = (d: number) => BOSSES[bossIndex(d)];
 
 export interface EliteDef { name: string; color: string; hp: number; dmg: number; spd: number; }
 export const ELITES: Record<string, EliteDef> = {
@@ -80,5 +105,5 @@ export const ELITES: Record<string, EliteDef> = {
     volatile: { name: 'Volatile', color: '#ffa132', hp: 1.6, dmg: 1.1, spd: 1.1 },
 };
 
-export const floorHp = (d: number) => 60 + d * 40 + d * d * 6;
-export const floorDmg = (d: number) => 7 + d * 3.5 + d * d * 0.2;
+export const floorHp = (d: number) => 55 + d * 44 + d * d * 11;
+export const floorDmg = (d: number) => 7 + d * 3.6 + d * d * 0.6;

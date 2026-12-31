@@ -15,7 +15,7 @@ export class FieldEffect {
 
     update(dt: number, game: Game) {
         this.life -= dt; this.timer -= dt;
-        const pull = this.type === 'gravity_well';
+        const pull = this.type === 'gravity_well' || this.type === 'black_hole';
         if (pull) game.foes.forEach(e => { const d = Math.hypot(this.x - e.x, this.y - e.y); if (d < this.radius * 1.3 && d > 12 && e.boss === undefined) game.level.move(e, (this.x - e.x) / d * 95 * dt, (this.y - e.y) / d * 95 * dt); });
         if (this.timer > 0) return;
         this.timer = 0.5;
@@ -27,7 +27,7 @@ export class FieldEffect {
         game.targets().forEach(e => {
             const inside = cross ? cross.some(([x, y]) => x === Math.floor(e.x / TILE) && y === Math.floor(e.y / TILE)) : Math.hypot(this.x - e.x, this.y - e.y) < this.radius + game.radius(e) * 0.4;
             if (!inside) return;
-            if (this.damage > 0) game.damageEnemy(e, this.damage, { spell: true, by: this.owner, color: this.color, quiet: true });
+            if (this.damage > 0) game.damageEnemy(e, this.damage, { spell: true, by: this.owner, color: this.color, quiet: true, proc: this.type === 'storm_trail' || this.radius <= 110 });
             game.applyEffect(e, cross ? 'root' : effect, this.damage * 2, cross ? 0.7 : 1.5);
         });
     }

@@ -1,20 +1,29 @@
 import type { AffixStat, Item } from '../data/types';
+import { CLASSES, FAMILIARS, PERKS } from '../data/classes';
+import { boonById, LEGENDS, setNeed, setOf, SETS, type Power, type StatBag } from '../data/powers';
+import { STORIES } from '../data/stories';
+import { HAZARD } from '../data/world';
 import { EQUIP_TYPES, ITEM_POOL, weaponClass, type EquipSlot } from '../data/items';
 import { MELEE_SKILL_TREE, SPELL_SKILL_TREE } from '../data/skills';
 import { SPELL_DB } from '../data/spells';
 import { ROLE_COMBAT } from '../data/companions';
 import type { Game } from './Game';
 import { audio } from './Audio';
+import { rules } from './rules';
 import { angleDiff, clamp, isoX } from './iso';
 import { castSpell } from './spellcasting';
 import { useMeleeAbility } from './melee';
+import { castUltimate, onDash, onShot, onSwing, tickPowers } from './powers';
 
 /** Total experience needed to reach a level. Each level asks for a little more than the last. */
 export const xpAt = (level: number) => 600 * (level - 1) + 150 * level * (level - 1);
 export type Stats = Record<AffixStat, number>;
-const NO_STATS = (): Stats => ({ crit: 0, lifesteal: 0, hp: 0, speed: 0, spell: 0, thorns: 0, regen: 0, gold: 0 });
+const NO_STATS = (): Stats => ({ crit: 0, lifesteal: 0, hp: 0, speed: 0, spell: 0, thorns: 0, regen: 0, gold: 0, damage: 0, armor: 0, cdr: 0 });
 
-const SAVED = ['x', 'y', 'hp', 'baseMaxHp', 'xp', 'level', 'color', 'name', 'role', 'icon', 'story', 'baseDamage', 'equipment', 'inventory', 'hotbar', 'meleeSlots', 'downed', 'isHero'] as const;
+/** What somebody wants to do this frame, wherever it came from: keyboard, touch, or a gamepad. */
+export interface Controls { dir: { x: number; y: number } | null; aim: { x: number; y: number }; dash: boolean; attack: boolean; spells: boolean[]; melee: boolean[]; ultimate: boolean; }
+
+const SAVED = ['x', 'y', 'hp', 'baseMaxHp', 'xp', 'level', 'color', 'name', 'role', 'icon', 'story', 'baseDamage', 'equipment', 'inventory', 'hotbar', 'meleeSlots', 'downed', 'isHero', 'classId', 'boons', 'perks', 'familiar', 'bond', 'chapter', 'storyN', 'ult', 'usedWind', 'relics'] as const;
 
 /** A playable character: the hero, or a rescued companion you can swap to. */
 export class Player {
@@ -31,6 +40,20 @@ export class Player {
     meleeSlots: Record<string, string | null> = { melee1: null, melee2: null, melee3: null, melee4: null };
     cooldowns: Record<string, number> = {}; meleeCooldowns: Record<string, number> = {};
     stats: Stats = NO_STATS();
+    /** Where this character's special rules come from. */
+    classId = 'wanderer'; boons: Record<string, number> = {}; perks: Record<string, number> = {}; familiar: string | null = null; relics: StatBag[] = [];
+    powers = new Set<Power>(); setCount: Record<string, number> = {}; fullSets: string[] = [];
+    /** Friendship with a companion, 0 to 3, and progress in the current chapter of their story. */
+    bond = 0; chapter = 0;
+    /** Progress in the current chapter. */
+    storyN = 0; say = ''; sayTimer = 0; safe: { x: number; y: number } | null = null;
+    order: 'follow' | 'hold' = 'follow'; holdAt = { x: 0, y: 0 };
+    /** Ultimate charge, 0 to 100. */
+    ult = 0; usedWind = false; ward = false; avatarTimer = 0; wingsTimer = 0;
+    /** Counters and cooldowns used by powers. Not saved. */
+    proc: Record<string, number> = {};
+    /** Current velocity, which only matters on ice. */
+    vx = 0; vy = 0;
 
     // Timers, all in seconds.
     manaShieldTimer = 0; portalCooldown = 0; hasteTimer = 0; etherealTimer = 0; fortressTimer = 0; parryTimer = 0; warCryTimer = 0; powerTimer = 0; stormTimer = 0;
@@ -39,19 +62,21 @@ export class Player {
     armorBuffs: { amount: number; time: number }[] = [];
 
     // Animation and attack state.
-    swingTime = 0; swingMax = 0.3; swingAngle = 0; swingDir = 1; combo = 0; comboTimer = 0; aim = 0; face = 1; walk = 0; moving = false; flash = 0; dotTick = 0;
+    swingTime = 0; swingMax = 0.3; swingAngle = 0; swingDir = 1; combo = 0; comboTimer = 0; aim = 0; face = 1; walk = 0; moving = false; flash = 0; dotTick = 0; hazardCd = 0;
     aiCd = 0; aiSpellCd = 2;
 
     constructor(x: number, y: number, color = '#f39c12') { this.x = x; this.y = y; this.color = color; }
 
-    static hero(x: number, y: number, color: string, name: string) {
-        const p = new Player(x, y, color);
+    static hero(x: number, y: number, color: string, name: string, classId = 'wanderer', perks: Record<string, number> = {}, familiar: string | null = null) {
+        const p = new Player(x, y, color), c = CLASSES[classId] || CLASSES.wanderer;
+        p.classId = c.id; p.perks = { ...perks }; p.familiar = familiar; p.baseMaxHp = c.hp;
         p.isHero = true; p.name = name;
         p.equipment.weapon = { ...ITEM_POOL['start_dagger'] };
-        p.learnedSpells = new Set(['magic_missile', 'ignite']);
-        p.unlockedSkills.add('ignite');
-        p.hotbar[0] = 'magic_missile'; p.hotbar[1] = 'ignite';
-        p.inventory[0] = { ...ITEM_POOL['health_potion'] };
+        for (const [slot, it] of Object.entries(c.gear)) p.equipment[slot as EquipSlot] = { ...it! };
+        c.spells.forEach((s, i) => { p.learnedSpells.add(s); p.hotbar[i] = s; if (SPELL_SKILL_TREE[s]) p.unlockedSkills.add(s); });
+        if (c.skill) { p.unlockedSkills.add(c.skill); p.meleeSlots.melee1 = c.skill; }
+        for (let i = 0; i <= (perks.herbs || 0); i++) p.inventory[i] = { ...ITEM_POOL['health_potion'] };
+        p.recalc(); p.hp = p.maxHp;
         return p;
     }
     static companion(npc: any, level: number) {
@@ -68,7 +93,7 @@ export class Player {
 
     // ── Stats ──────────────────────────────────────────────────────────────
     get maxHp() { return this.baseMaxHp + this.stats.hp; }
-    get ac() { return 10 + EQUIP_TYPES.reduce((n, t) => n + (t !== 'weapon' ? this.equipment[t]?.value || 0 : 0), 0) + this.armorBuffs.reduce((n, b) => n + b.amount, 0); }
+    get ac() { return 10 + EQUIP_TYPES.reduce((n, t) => n + (t !== 'weapon' ? this.equipment[t]?.value || 0 : 0), 0) + this.armorBuffs.reduce((n, b) => n + b.amount, 0) + this.stats.armor + (this.avatarTimer > 0 ? 60 : 0); }
     /** Share of incoming damage that armor absorbs, up to 75%. */
     get mitigation() { const a = Math.max(0, this.ac - 10); return Math.min(0.75, a / (a + 80)); }
     get weaponDamage() {
@@ -81,9 +106,28 @@ export class Player {
 
     recalc() {
         this.stats = NO_STATS();
-        for (const t of EQUIP_TYPES) for (const a of this.equipment[t]?.affixes || []) this.stats[a.stat] += a.value;
+        this.powers = new Set(); this.setCount = {}; this.fullSets = [];
+        const add = (b?: StatBag, k = 1) => { for (const s in b) this.stats[s as AffixStat] += b[s as AffixStat]! * k; }, give = (w?: Power) => { if (w) this.powers.add(w); };
+        for (const t of EQUIP_TYPES) {
+            const it = this.equipment[t]; if (!it) continue;
+            for (const a of it.affixes || []) this.stats[a.stat] += a.value;
+            if (it.legend) give(LEGENDS[it.legend]?.power);
+            const s = setOf(it.name); if (s) this.setCount[s] = (this.setCount[s] || 0) + 1;
+        }
+        for (const s in this.setCount) { if (this.setCount[s] >= 2) add(SETS[s].two); if (this.setCount[s] >= setNeed(s)) { give(SETS[s].full); this.fullSets.push(s); } }
+        const story = STORIES[this.role];
+        if (story) { add(story.reward, this.bond); if (this.bond >= 3) give(story.power); }
+        else { const c = CLASSES[this.classId] || CLASSES.wanderer; add(c.stats); give(c.power); }
+        for (const id in this.boons) { const b = boonById[id]; if (!b) continue; add(b.stats, this.boons[id]); give(b.power); }
+        for (const id in this.perks) { const k = PERKS[id]; if (!k || !this.perks[id]) continue; add(k.stats, this.perks[id]); give(k.power); }
+        if (this.familiar) add(FAMILIARS[this.familiar]?.stats);
+        this.relics.forEach(r => add(r));
         this.hp = Math.min(this.hp, this.maxHp);
     }
+    has(p: Power) { return this.powers.has(p); }
+    charge(n: number) { this.ult = Math.min(100, this.ult + n); }
+    /** Turns a listed cooldown into the real one. */
+    cooled(s: number) { return s * (1 - Math.min(0.5, this.stats.cdr / 100)); }
     heal(n: number, game?: Game) {
         const before = this.hp;
         this.hp = Math.min(this.maxHp, this.hp + n);
@@ -115,8 +159,9 @@ export class Player {
         else if (it.type === 'key') game.log(`This is the ${it.name}. Use it near a locked vault door to unlock it.`);
         else {
             const slot = it.type as EquipSlot, old = this.equipment[slot];
-            this.equipment[slot] = it; this.inventory[idx] = old;
-            this.recalc(); audio.play('equip');
+            this.equipment[slot] = it; this.inventory[idx] = old; const full = this.fullSets.length;
+            this.recalc(); audio.play('equip'); if (it.legend) game.foundLegend(it);
+            if (this.fullSets.length > full) { const s = SETS[this.fullSets[this.fullSets.length - 1]]; game.ui.toast(s.name, 'big', 'The set is complete'); audio.play('ult'); game.fx.burst('level', this.x, this.y, '#ffd75a', 1.2); game.fx.spray(this.x, this.y, '#ffe9a0', 40, 300); }
         }
         game.ui.hideTooltip();
     }
@@ -152,13 +197,14 @@ export class Player {
     // ── Update ─────────────────────────────────────────────────────────────
     /** Timers and status effects. Runs for every party member, controlled or not. */
     tick(dt: number, game: Game) {
-        for (const k of ['manaShieldTimer', 'portalCooldown', 'hasteTimer', 'etherealTimer', 'fortressTimer', 'parryTimer', 'warCryTimer', 'powerTimer', 'stormTimer', 'rootTimer', 'slowTimer', 'burnTimer', 'poisonTimer', 'weakenTimer', 'blindTimer', 'fearTimer', 'regenTimer', 'dashTimer', 'dashCd', 'swingTime', 'comboTimer', 'flash', 'invuln', 'aiCd', 'aiSpellCd', 'bladeTimer'] as const)
+        for (const k of ['manaShieldTimer', 'portalCooldown', 'hasteTimer', 'etherealTimer', 'fortressTimer', 'parryTimer', 'warCryTimer', 'powerTimer', 'stormTimer', 'rootTimer', 'slowTimer', 'burnTimer', 'poisonTimer', 'weakenTimer', 'blindTimer', 'fearTimer', 'regenTimer', 'dashTimer', 'dashCd', 'swingTime', 'comboTimer', 'flash', 'invuln', 'aiCd', 'aiSpellCd', 'bladeTimer', 'avatarTimer', 'wingsTimer', 'hazardCd', 'sayTimer'] as const)
             if (this[k] > 0) this[k] = Math.max(0, this[k] - dt);
         for (const cds of [this.cooldowns, this.meleeCooldowns]) for (const k in cds) cds[k] = this.manaShieldTimer > 0 && cds === this.cooldowns ? Math.min(cds[k] - dt, 0.18) : Math.max(0, cds[k] - dt);
         this.armorBuffs = this.armorBuffs.filter(b => (b.time -= dt) > 0);
         if (this.comboTimer <= 0) this.combo = 0;
         if (this.downed) return;
 
+        tickPowers(game, this, dt);
         if (this.stats.regen) this.hp = Math.min(this.maxHp, this.hp + this.stats.regen * dt);
         if (this.regenTimer > 0) this.hp = Math.min(this.maxHp, this.hp + this.regenRate * dt);
         this.dotTick -= dt;
@@ -181,7 +227,7 @@ export class Player {
     }
 
     speed(base = 400) {
-        let s = base * (1 + this.stats.speed / 100);
+        let s = base * (1 + this.stats.speed / 100) * (this.isHero ? CLASSES[this.classId]?.speed || 1 : 1) * rules.speed;
         if (this.hasteTimer > 0) s *= 1.45;
         if (this.etherealTimer > 0) s *= 1.25;
         if (this.slowTimer > 0) s *= 0.5;
@@ -189,53 +235,48 @@ export class Player {
         return s;
     }
 
-    /** Input for whichever character you are controlling. */
-    control(dt: number, game: Game) {
-        const { input, level } = game, k = game.keyBinds, m = input.mousePosWorld;
+    /** Acts on what whoever is holding the controls asked for. */
+    control(dt: number, game: Game, c: Controls) {
+        const { level } = game, m = c.aim;
         this.aim = Math.atan2(m.y - this.y, m.x - this.x);
         this.face = isoX(m.x - this.x, m.y - this.y) >= 0 ? 1 : -1;
-
-        let dx = 0, dy = 0;
-        if (input.isDown(k.moveUp)) { dx--; dy--; }
-        if (input.isDown(k.moveDown)) { dx++; dy++; }
-        if (input.isDown(k.moveLeft)) { dx--; dy++; }
-        if (input.isDown(k.moveRight)) { dx++; dy--; }
-        if (input.stick) { dx = input.stick.x; dy = input.stick.y; }
-        this.moving = dx !== 0 || dy !== 0;
-        let dir = Math.atan2(dy, dx);
+        this.moving = !!c.dir;
+        let dir = c.dir ? Math.atan2(c.dir.y, c.dir.x) : 0;
         if (this.fearTimer > 0) { dir += Math.sin(game.time * 7) * 1.6; }
 
-        if (input.isDown(k.dash) && this.dashCd <= 0 && this.rootTimer <= 0) {
-            this.dashCd = 1.1; this.dashTimer = 0.17; this.invuln = Math.max(this.invuln, 0.26);
+        if (c.dash && this.dashCd <= 0 && this.rootTimer <= 0) {
+            this.dashCd = this.cooled(1.1); this.dashTimer = 0.17; this.invuln = Math.max(this.invuln, 0.26);
             this.dashAngle = this.moving ? dir : this.aim;
-            audio.play('dash');
+            audio.play('dash'); onDash(game, this);
         }
+        const s = this.speed(), tx = this.moving ? Math.cos(dir) * s : 0, ty = this.moving ? Math.sin(dir) * s : 0;
+        if (level.hazardAt(this.x, this.y) === HAZARD.ice && !this.has('hazardWalker')) { const k = 1 - Math.exp(-dt * 2.1); this.vx += (tx * 1.15 - this.vx) * k; this.vy += (ty * 1.15 - this.vy) * k; } else { this.vx = tx; this.vy = ty; }
         if (this.dashTimer > 0) {
             level.move(this, Math.cos(this.dashAngle) * 1250 * dt, Math.sin(this.dashAngle) * 1250 * dt);
             game.fx.burst('ghost', this.x, this.y, this.displayColor(), 0.22);
-        } else if (this.moving) {
-            const s = this.speed();
-            if (s > 0) { level.walk(this, Math.cos(dir) * s * dt, Math.sin(dir) * s * dt); this.walk += dt * s * 0.034; }
+        } else if (Math.abs(this.vx) + Math.abs(this.vy) > 8) {
+            level.walk(this, this.vx * dt, this.vy * dt); if (this.moving) this.walk += dt * s * 0.034;
         }
 
-        for (let i = 0; i < 8; i++) if (input.isDown(k[`spell${i + 1}`])) this.castSlot(i, game);
-        for (const a of ['melee1', 'melee2', 'melee3', 'melee4']) if (input.isDown(k[a])) this.useMelee(a, game);
-
-        const l = input.consumeClick() || input.mouse.left, r = input.consumeClick(true);
-        if (r) game.interactAt(m.x, m.y);
-        if (l && this.swingTime <= 0 && this.bladeTimer <= 0) this.attack(this.aim, game);
+        c.spells.forEach((on, i) => { if (on) this.castSlot(i, game, m); });
+        c.melee.forEach((on, i) => { if (on) this.useMelee(`melee${i + 1}`, game, m); });
+        if (c.ultimate && this.ult >= 100) castUltimate(game, this, m);
+        if (c.attack && this.swingTime <= 0 && this.bladeTimer <= 0) this.attack(this.aim, game);
     }
 
-    castSlot(i: number, game: Game) {
+    castSlot(i: number, game: Game, at = game.input.mousePosWorld) {
         const id = this.hotbar[i];
         if (!id || !SPELL_DB[id] || (this.cooldowns[id] || 0) > 0) return;
-        const cd = castSpell(game, this, id, game.input.mousePosWorld);
-        if (cd !== null) { this.cooldowns[id] = this.manaShieldTimer > 0 ? Math.min(cd, 0.18) : cd; game.trackQuest('spell', id); }
+        const cd = castSpell(game, this, id, at);
+        if (cd === null) return;
+        const again = this.has('overload') && Math.random() < 0.2;
+        if (again) { game.fx.text(this.x, this.y, 'OVERLOAD', '#8fd0ff', 15, 90); game.fx.spray(this.x, this.y, '#8fd0ff', 10); }
+        this.cooldowns[id] = again || this.manaShieldTimer > 0 ? Math.min(cd, 0.18) : this.cooled(cd); game.trackQuest('spell', id);
     }
-    useMelee(slot: string, game: Game) {
+    useMelee(slot: string, game: Game, at = game.input.mousePosWorld) {
         const id = this.meleeSlots[slot];
         if (!id || (this.meleeCooldowns[id] || 0) > 0) return;
-        useMeleeAbility(game, this, id, game.input.mousePosWorld);
+        useMeleeAbility(game, this, id, at); this.meleeCooldowns[id] = this.cooled(this.meleeCooldowns[id] || 0);
     }
 
     /** A normal weapon attack. Every third swing in a row lands as a heavy finisher. */
@@ -246,7 +287,8 @@ export class Player {
         if (c.kind === 'bow' || c.kind === 'staff') {
             this.swingTime = this.swingMax = c.speed;
             const col = c.kind === 'bow' ? '#ffd98a' : '#7fd0ff';
-            game.shoot(this.x, this.y, angle, c.kind === 'bow' ? 'arrow' : 'staff_bolt', this, dmg, col, c.kind === 'bow' ? 'dart' : 'orb', undefined, { melee: true, speed: c.kind === 'bow' ? 1000 : 720 });
+            const shoot = (a: number, k = 1) => game.shoot(this.x, this.y, a, c.kind === 'bow' ? 'arrow' : 'staff_bolt', this, dmg * k, col, c.kind === 'bow' ? 'dart' : 'orb', undefined, { melee: true, speed: c.kind === 'bow' ? 1000 : 720 });
+            shoot(angle); onShot(game, this, angle, shoot);
             audio.play(c.kind === 'bow' ? 'bow' : 'cast', 0.7);
             return;
         }
@@ -262,6 +304,7 @@ export class Player {
             hits++;
         });
         if (hits && (finisher || c.kind === 'hammer')) game.fx.kick(5);
+        onSwing(game, this, angle, finisher);
     }
     inArc(e: { x: number; y: number }, angle: number, range: number, arc: number) {
         const d = Math.hypot(e.x - this.x, e.y - this.y);
@@ -269,7 +312,7 @@ export class Player {
     }
 
     gainXp(n: number, game: Game) {
-        this.xp += n;
+        this.xp += Math.round(n * (this.has('scholar') ? 1.25 : 1));
         while (this.xp >= xpAt(this.level + 1)) {
             this.level++; this.baseMaxHp += 20; this.hp = this.downed ? 0 : this.maxHp;
             if (!this.isHero) continue;

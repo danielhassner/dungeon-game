@@ -3,7 +3,7 @@ import type { Entity } from './entity';
 import type { Game } from './Game';
 import { pick } from './iso';
 
-export interface ShotOptions { speed?: number; pierce?: boolean; life?: number; spell?: boolean; melee?: boolean; size?: number; }
+export interface ShotOptions { speed?: number; pierce?: boolean; life?: number; spell?: boolean; melee?: boolean; size?: number; /** Fired by a power, so it cannot set off more powers. */ proc?: boolean; /** Flies through walls. */ ghost?: boolean; }
 
 export class Projectile {
     vx: number; vy: number; dead = false; attachedTo: Entity | null = null; timer = 1; life: number; hostile: boolean; age = 0;
@@ -27,7 +27,8 @@ export class Projectile {
         if (this.type === 'magic_missile' || this.type === 'arcane_missiles') this.home(dt, game);
 
         this.x += this.vx * dt; this.y += this.vy * dt;
-        if (game.level.isWall(this.x, this.y)) {
+        if (this.type === 'phoenix' && !this.hostile && Math.random() < dt * 22) game.fx.spray(this.x, this.y, Math.random() < 0.5 ? '#ffb13a' : '#ff5a1f', 3, 120, { vz: 60, grav: -20 });
+        if (!this.opt.ghost && game.level.isWall(this.x, this.y)) {
             if (this.explosive) this.explode(game); else game.fx.spray(this.x - this.vx * dt, this.y - this.vy * dt, this.color, 5, 110);
             this.dead = true; return;
         }
@@ -40,7 +41,7 @@ export class Projectile {
             return;
         }
         for (const e of game.targets()) {
-            if (this.seen.has(e) || Math.hypot(this.x - e.x, this.y - e.y) > 22 + game.radius(e)) continue;
+            if (this.seen.has(e) || Math.hypot(this.x - e.x, this.y - e.y) > (this.opt.size || 22) + game.radius(e)) continue;
             this.seen.add(e);
             if (this.type === 'fireball') { this.explode(game); this.dead = true; return; }
             if (this.type === 'living_bomb') { if (e.type === 'barrel') { this.explode(game); this.dead = true; } else { this.attachedTo = e; game.log('Bomb attached!'); } return; }
@@ -65,7 +66,7 @@ export class Projectile {
         if (this.effect === 'purify') { e.frenzy = 0; if (['Skeleton', 'Zombie', 'Ghoul', 'Wraith', 'Ice Wraith', 'Banshee', 'Phantasm', 'Lich'].includes(e.enemyType!)) dmg *= 1.5; }
         fx.spray(this.x, this.y, this.color, 9);
         if (this.effect === 'enchant') { game.enchant(e); return; }
-        if (dmg > 0) game.damageEnemy(e, dmg, { spell: this.opt.spell, melee: this.opt.melee, ranged: true, by: this.owner, color: this.opt.spell ? this.color : undefined, knock: this.effect === 'knockback' ? 170 : 12, angle: Math.atan2(this.vy, this.vx) });
+        if (dmg > 0) game.damageEnemy(e, dmg, { spell: this.opt.spell, melee: this.opt.melee, proc: this.opt.proc, quiet: this.opt.proc, ranged: true, by: this.owner, color: this.opt.spell ? this.color : undefined, knock: this.effect === 'knockback' ? 170 : 12, angle: Math.atan2(this.vy, this.vx) });
         if (this.effect === 'lifesteal') this.owner.heal?.(dmg * 0.3, game);
         if (this.effect === 'chain') {
             const next = game.foes.find(o => o !== e && !this.seen.has(o) && Math.hypot(e.x - o.x, e.y - o.y) < 300);

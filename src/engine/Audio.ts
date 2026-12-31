@@ -1,6 +1,6 @@
 /** Every sound is synthesised with WebAudio, so there are no audio files to download. */
 export type Sfx = 'swing' | 'hit' | 'crit' | 'hurt' | 'kill' | 'coin' | 'pickup' | 'equip' | 'potion' | 'cast' | 'fire' | 'ice' | 'lightning' | 'dark' | 'holy' | 'poison' | 'boom'
-    | 'door' | 'stairs' | 'level' | 'quest' | 'ui' | 'deny' | 'dash' | 'bow' | 'roar' | 'break' | 'parry' | 'death' | 'victory' | 'heal';
+    | 'door' | 'stairs' | 'level' | 'quest' | 'ui' | 'deny' | 'dash' | 'bow' | 'roar' | 'break' | 'parry' | 'death' | 'victory' | 'heal' | 'ult' | 'star' | 'react' | 'boon' | 'portal' | 'wish';
 
 export interface AudioSettings { master: number; music: number; sfx: number; }
 
@@ -16,6 +16,12 @@ class AudioEngine {
     private step = 0;
     /** 0 = calm exploring, 1 = fighting, 2 = boss. */
     intensity = 0;
+    /** Each kind of place has its own scale and root, so floors sound different too. */
+    private mood = { scale: SCALE, root: 0, shimmer: 0 };
+    setMood(biome: string) {
+        const m = ({ garden: [[0, 2, 4, 6, 7, 9, 11], 3, 1], astral: [[0, 2, 4, 6, 7, 9, 11], -2, 1], frozen: [[0, 2, 3, 5, 7, 9, 10], 2, 0.7], golden: [[0, 2, 4, 5, 7, 9, 11], 0, 0.6], magma: [[0, 1, 3, 5, 7, 8, 10], -3, 0], void: [[0, 1, 4, 5, 7, 8, 11], -4, 0.5], prison: [[0, 1, 3, 5, 6, 8, 10], -2, 0], sewers: [[0, 1, 3, 5, 6, 8, 10], 1, 0.1], ruins: [[0, 2, 3, 5, 7, 9, 10], 0, 0.4], library: [[0, 2, 3, 5, 7, 8, 11], 1, 0.4], spectral: [[0, 2, 3, 6, 7, 8, 11], 3, 0.8] } as unknown as Record<string, [number[], number, number]>)[biome] || [SCALE, 0, 0.2];
+        this.mood = { scale: m[0], root: m[1], shimmer: m[2] };
+    }
     private drone: OscillatorNode[] = [];
 
     /** Browsers only allow sound after a click or key press, so this is called from one. */
@@ -98,6 +104,12 @@ class AudioEngine {
             case 'break': this.hiss(0.16, 0.45 * v, 1800 * r, 500); this.tone(230 * r, 120, 0.09, 0.3 * v, 'square'); break;
             case 'parry': this.tone(1500, 2300, 0.18, 0.28 * v, 'square', 0, 1); this.hiss(0.08, 0.4 * v, 6000, 4000, 'highpass'); break;
             case 'death': [220, 208, 175, 131].forEach((f, i) => this.tone(f, f * 0.97, 0.9, 0.3 * v, 'sawtooth', i * 0.35, 1)); break;
+            case 'ult': this.tone(90, 420, 0.5, 0.4 * v, 'sawtooth', 0, 1); [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, f, 0.8, 0.16 * v, 'triangle', 0.12 + i * 0.05, 1)); this.hiss(0.7, 0.35 * v, 300, 5000); break;
+            case 'star': this.tone(2600 * r, 700, 0.3, 0.16 * v, 'sine', 0, 1); this.tone(1560 * r, 1560 * r, 0.35, 0.1 * v, 'triangle', 0.05, 1); this.hiss(0.2, 0.2 * v, 3000, 400); break;
+            case 'react': this.hiss(0.35, 0.45 * v, 400, 4500); this.tone(110 * r, 45, 0.4, 0.5 * v, 'sine'); this.tone(880 * r, 1760, 0.2, 0.14 * v, 'square', 0, 1); break;
+            case 'boon': [440, 554, 659, 880, 1109].forEach((f, i) => this.tone(f, f, 0.9, 0.15 * v, 'sine', i * 0.08, 1)); break;
+            case 'portal': this.tone(120, 900, 0.7, 0.25 * v, 'sine', 0, 1); this.tone(126, 960, 0.7, 0.2 * v, 'triangle', 0.03, 1); this.hiss(0.6, 0.2 * v, 500, 3500); break;
+            case 'wish': [988, 1319, 1568].forEach((f, i) => this.tone(f, f * 1.01, 0.6, 0.13 * v, 'sine', i * 0.1, 1)); break;
             case 'victory': [392, 494, 587, 784, 988, 1175].forEach((f, i) => this.tone(f, f, 0.9, 0.24 * v, 'triangle', i * 0.16, 1)); break;
         }
     }
@@ -123,7 +135,8 @@ class AudioEngine {
     private tick() {
         if (!this.ctx || this.ctx.state !== 'running' || this.settings.music === 0) return;
         const s = this.step++, roots = [0, 0, -4, -2], root = roots[(s >> 5) % 4];
-        const hz = (deg: number, oct: number) => 110 * 2 ** (oct + (SCALE[((deg % 7) + 7) % 7] + root) / 12);
+        const hz = (deg: number, oct: number) => 110 * 2 ** (oct + (this.mood.scale[((deg % 7) + 7) % 7] + root + this.mood.root) / 12);
+        if (this.mood.shimmer && Math.random() < this.mood.shimmer * 0.16) this.note(hz([0, 2, 4, 6][Math.floor(Math.random() * 4)], 3), 3.4, 0.05, 'sine');
         if (s % 32 === 0) this.note(hz(0, -1), 7, 0.4, 'triangle');
         if (s % 4 === 0 && Math.random() < 0.42) this.note(hz(Math.floor(Math.random() * 7), 1 + (Math.random() < 0.3 ? 1 : 0)), 2.6, 0.13, 'triangle');
         if (this.intensity > 0) {

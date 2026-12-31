@@ -1,8 +1,11 @@
+import { nebula } from '../render/fantasy';
+import { drawGlow } from '../render/color';
+
 /** Paints the torch-lit hall behind the main menu: a one-point perspective corridor, stone by stone. */
 export function drawHall(canvas: HTMLCanvasElement) {
     const w = canvas.width = Math.round(innerWidth * 1.06), h = canvas.height = Math.round(innerHeight * 1.06), c = canvas.getContext('2d')!;
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const vx = w / 2, vy = h * 0.46, far = 0.27;
+    const vx = w / 2, vy = h * 0.46, far = 0.4;
     // x and y run from -1 to 1 across the near opening, z from 0 (you) to 1 (the far wall).
     const at = (x: number, y: number, z: number): [number, number] => { const k = 1.12 * far / (far + z * (1 - far) * 0.95); return [vx + x * k * w / 2, vy + y * k * (y > 0 ? h - vy : vy)]; };
     const torches = [[w * 0.17, h * 0.25], [w * 0.83, h * 0.25]];
@@ -24,12 +27,17 @@ export function drawHall(canvas: HTMLCanvasElement) {
     // Far wall with an archway leading down.
     const [x0, y0] = at(-1, -1, 1), [x1, y1] = at(1, 1, 1), fw = x1 - x0, fh = y1 - y0;
     for (let r = 0; r < 9; r++) for (let j = -1; j < 9; j++) { const bw = fw / 8, a = Math.max(x0, x0 + (j + (r % 2) * 0.5) * bw), b = Math.min(x1, x0 + (j + 1 + (r % 2) * 0.5) * bw), t = y0 + r * fh / 9; if (b > a) quad([[a, t], [b, t], [b, t + fh / 9], [a, t + fh / 9]], stone, 1.15); }
-    const ar = fw * 0.17, ay = y0 + fh * 0.5;
+    const ar = fw * 0.43, ay = y0 + fh * 0.5;
     c.fillStyle = '#2e2420'; c.beginPath(); c.arc(vx, ay, ar * 1.22, Math.PI, 0); c.lineTo(vx + ar * 1.22, y1); c.lineTo(vx - ar * 1.22, y1); c.fill();
-    const g = c.createLinearGradient(0, ay - ar, 0, y1); g.addColorStop(0, '#020104'); g.addColorStop(1, '#251539'); c.fillStyle = g; c.beginPath(); c.arc(vx, ay, ar, Math.PI, 0); c.lineTo(vx + ar, y1); c.lineTo(vx - ar, y1); c.fill();
-    for (let i = 0; i < 5; i++) { c.fillStyle = `rgba(150,110,210,${0.3 - i * 0.055})`; c.fillRect(vx - ar + i * ar * 0.08, y1 - (i + 1) * fh * 0.045, ar * 2 - i * ar * 0.16, 2); }
+    // Beyond it the floor simply stops, and the sky goes on underneath.
+    c.save(); c.beginPath(); c.arc(vx, ay, ar, Math.PI, 0); c.lineTo(vx + ar, y1); c.lineTo(vx - ar, y1); c.closePath(); c.clip(); const sh = (y1 - ay + ar) * 1.25; c.drawImage(nebula('astral'), vx - sh * 0.8, ay - ar - sh * 0.1, sh * 1.6, sh);
+    c.globalCompositeOperation = 'lighter'; drawGlow(c, vx + ar * 0.68, ay - ar * 0.12, ar * 0.6, '#ffe9c8', 0.7); c.globalCompositeOperation = 'source-over'; c.fillStyle = '#fff3dc'; c.beginPath(); c.arc(vx + ar * 0.68, ay - ar * 0.12, ar * 0.17, 0, 7); c.fill(); c.fillStyle = 'rgba(190,160,140,0.35)'; for (const [x, y, r] of [[-0.05, -0.04, 0.05], [0.06, 0.05, 0.035], [0.03, -0.09, 0.025]]) { c.beginPath(); c.arc(vx + ar * (0.68 + x), ay + ar * (y - 0.12), ar * r, 0, 7); c.fill(); }
+    for (const [x, y, s] of [[-0.7, 0.5, 0.9], [0.72, 0.72, 0.62], [-0.62, -0.08, 0.32]]) { const X = vx + x * ar, Y = ay + y * ar, S = ar * 0.34 * s; c.fillStyle = '#120c26'; c.beginPath(); c.moveTo(X - S, Y); c.quadraticCurveTo(X - S * 0.5, Y + S * 0.9, X, Y + S * 1.25); c.quadraticCurveTo(X + S * 0.6, Y + S * 0.6, X + S, Y); c.fill(); c.fillStyle = '#2e2752'; c.beginPath(); c.ellipse(X, Y, S, S * 0.2, 0, 0, 7); c.fill(); c.fillStyle = '#1a1336'; c.fillRect(X - S * 0.2, Y - S * 0.85, S * 0.32, S * 0.85); c.beginPath(); c.moveTo(X - S * 0.3, Y - S * 0.8); c.lineTo(X - S * 0.04, Y - S * 1.35); c.lineTo(X + S * 0.22, Y - S * 0.8); c.fill(); c.fillStyle = '#ffd98a'; c.fillRect(X - S * 0.09, Y - S * 0.6, S * 0.1, S * 0.16); }
+    c.restore();
     // Pools of torchlight on the floor.
     c.globalCompositeOperation = 'lighter';
     for (const [tx, ty] of torches) { const q = c.createRadialGradient(tx, ty, 0, tx, ty, w * 0.24); q.addColorStop(0, 'rgba(255,140,50,0.30)'); q.addColorStop(1, 'rgba(255,90,20,0)'); c.fillStyle = q; c.fillRect(0, 0, w, h); }
+    // Moonlight spills in from the far end.
+    drawGlow(c, vx, ay + ar * 0.3, w * 0.24, '#7a6aff', 0.4); drawGlow(c, vx, h * 0.8, w * 0.22, '#6a5ae0', 0.28);
     c.globalCompositeOperation = 'source-over';
 }

@@ -6,12 +6,15 @@ export const SAVE_VERSION = 1;
 const read = (k: string) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 
-export const loadSave = () => { const s = read(SAVE); return s && s.version === SAVE_VERSION ? s : null; };
-export const writeSave = (s: unknown) => write(SAVE, s);
-export const clearSave = () => { try { localStorage.removeItem(SAVE); } catch { /* storage unavailable */ } };
+/** The daily dungeon has its own slot, so it never replaces your adventure. */
+export type Slot = 'saga' | 'daily';
+const slotKey = (s: Slot) => s === 'daily' ? `${SAVE}_daily` : SAVE;
+export const loadSave = (slot: Slot = 'saga') => { const s = read(slotKey(slot)); return s && s.version === SAVE_VERSION ? s : null; };
+export const writeSave = (s: unknown, slot: Slot = 'saga') => write(slotKey(slot), s);
+export const clearSave = (slot: Slot = 'saga') => { try { localStorage.removeItem(slotKey(slot)); } catch { /* storage unavailable */ } };
 
-export interface Settings extends AudioSettings { shake: boolean; }
-export const loadSettings = (): Settings => ({ master: 0.7, music: 0.5, sfx: 0.8, shake: true, ...read(SETTINGS) });
+export interface Settings extends AudioSettings { shake: boolean; /** Bloom, mist and drifting lights. */ fancy: boolean; }
+export const loadSettings = (): Settings => ({ master: 0.7, music: 0.5, sfx: 0.8, shake: true, fancy: true, ...read(SETTINGS) });
 export const saveSettings = (s: Settings) => write(SETTINGS, s);
 
 export interface Records { depth: number; kills: number; victories: number; }

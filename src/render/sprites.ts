@@ -1,4 +1,5 @@
-import { alpha, shade } from './color';
+import { alpha, drawGlow, shade } from './color';
+import { BEASTS, drawWings } from './fantasy';
 
 type C = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -138,12 +139,13 @@ const LOOKS: Record<string, (c: C, p: Pose) => void> = {
         poly(c, [-15, -36, -3, -38, -2, -20, -9, -11, -16, -20], shade(b, 1.6)); c.fillStyle = '#9b6bff'; c.beginPath(); c.arc(-9, -27, 3, 0, TAU); c.fill(); poly(c, [-9, -45, -9, -58, 1, -65, 10, -58, 10, -45], shade(b, 1.1)); c.fillStyle = '#0c0a16'; c.fillRect(-3, -55, 13, 4); eyes(c, 4, -53, 3, 1.4, '#b98bff');
     },
 };
-export function drawMonster(c: C, look: string, p: Pose) { c.lineWidth = 1.6; c.strokeStyle = INK; (LOOKS[look] || LOOKS.skeleton)(c, p); }
+export function drawMonster(c: C, look: string, p: Pose) { c.lineWidth = 1.6; c.strokeStyle = INK; (LOOKS[look] || BEASTS[look] || LOOKS.skeleton)(c, p); }
 
 // ── Heroes and townsfolk ───────────────────────────────────────────────────
-export interface HeroLook { role: string; armor: string; weapon: string; weaponColor: string; helm: boolean; }
+export interface HeroLook { role: string; armor: string; weapon: string; weaponColor: string; helm: boolean; classId?: string; wings?: string; }
 /** `aim` is the on-screen angle of the weapon while attacking. */
 export function drawHero(c: C, p: Pose, h: HeroLook, aim: number, attacking: boolean, mirror: boolean) {
+    if (h.wings) drawWings(c, h.wings, p.t);
     c.lineWidth = 1.6; c.strokeStyle = INK;
     const cloak = p.color, bob = p.moving ? Math.abs(Math.sin(p.walk)) * -2.4 : Math.sin(p.t * 2.2) * 0.9, sway = p.moving ? Math.sin(p.walk) * 3 : Math.sin(p.t * 1.6) * 1.2;
     const arm = (front: boolean) => {
@@ -159,11 +161,25 @@ export function drawHero(c: C, p: Pose, h: HeroLook, aim: number, attacking: boo
     poly(c, [-9, -42, 9, -42, 10, -16, -9, -16], h.armor); poly(c, [-9, -42, 9, -42, 4, -34, -4, -34], shade(h.armor, 1.4), false); c.fillStyle = '#6b4a2c'; c.fillRect(-9, -23, 19, 3.6); c.fillStyle = '#e8c35a'; c.fillRect(-1, -23.4, 4.4, 4.4);
     // Head
     ell(c, 2, -50, 8.4, 9, '#e6b48c');
-    if (h.role === 'Runic Initiate') { c.beginPath(); c.ellipse(1, -55, 16, 4.4, -0.08, 0, TAU); c.fillStyle = cloak; c.fill(); c.stroke(); poly(c, [-8, -56, -5, -73, -14, -80, 5, -73, 10, -56], cloak); c.fillStyle = '#ffe27a'; c.fillRect(-8, -59, 18, 2.4); c.fillStyle = '#e8e2d0'; poly(c, [-2, -45, 9, -45, 5, -33], '#e8e2d0'); }
+    if (h.classId && h.classId !== 'wanderer') hat(c, h.classId, cloak, p.t);
+    else if (h.role === 'Runic Initiate') { c.beginPath(); c.ellipse(1, -55, 16, 4.4, -0.08, 0, TAU); c.fillStyle = cloak; c.fill(); c.stroke(); poly(c, [-8, -56, -5, -73, -14, -80, 5, -73, 10, -56], cloak); c.fillStyle = '#ffe27a'; c.fillRect(-8, -59, 18, 2.4); c.fillStyle = '#e8e2d0'; poly(c, [-2, -45, 9, -45, 5, -33], '#e8e2d0'); }
     else if (h.role === 'Wounded Vanguard' || h.role === 'Boneguard Squire') { poly(c, [-8, -46, -9, -58, 1, -63, 11, -58, 11, -50, 3, -50, 3, -44], '#b4bfcc'); poly(c, [-3, -61, -10, -70, 2, -64], '#c0392b'); }
     else { c.beginPath(); c.moveTo(-9, -41); c.quadraticCurveTo(-14, -64, 2, -64); c.quadraticCurveTo(12, -62, 10, -54); c.quadraticCurveTo(0, -58, -2, -41); c.closePath(); c.fillStyle = cloak; c.fill(); c.stroke(); if (h.helm) { poly(c, [-1, -56, 10, -56, 11, -51, 0, -51], shade(h.armor, 1.3)); } if (h.role === 'Shadow Strider') poly(c, [-2, -48, 10, -48, 7, -41, -1, -41], '#2c2434'); }
     c.fillStyle = '#1c1420'; c.fillRect(3, -52, 2, 3.2); c.fillRect(7.6, -52, 2, 3.2);
     arm(true);
+    if (h.classId === 'warlock') { c.globalCompositeOperation = 'lighter'; drawGlow(c, -17, -56 + Math.sin(p.t * 3) * 3, 12, '#5fffb0', 0.8); c.globalCompositeOperation = 'source-over'; c.lineWidth = 1.2; c.strokeStyle = INK; skull(c, -18, -58 + Math.sin(p.t * 3) * 3, 0.45, '#eaf5e0', '#5fffb0'); }
+}
+/** Every class wears something you can recognise from across a room. */
+function hat(c: C, id: string, col: string, t: number) {
+    const hood = (fill: string) => { c.beginPath(); c.moveTo(-9, -41); c.quadraticCurveTo(-14, -65, 2, -65); c.quadraticCurveTo(12, -62, 10, -54); c.quadraticCurveTo(0, -58, -2, -41); c.closePath(); c.fillStyle = fill; c.fill(); c.stroke(); };
+    switch (id) {
+        case 'warrior': poly(c, [-8, -46, -9, -57, 1, -63, 11, -58, 11, -52, 1, -52, 1, -45], '#9aa0ac'); poly(c, [-8, -56, 11, -56, 11, -53, -8, -53], '#d0a040', false); poly(c, [-7, -58, -19, -64, -17, -75, -11, -66, -3, -61], '#efe3c8'); poly(c, [7, -60, 18, -66, 18, -76, 11, -68, 4, -62], '#efe3c8'); poly(c, [-3, -44, 9, -44, 6, -37, 0, -36], '#8a4a24'); break;
+        case 'mage': c.beginPath(); c.ellipse(1, -55, 17, 4.8, -0.08, 0, TAU); c.fillStyle = col; c.fill(); c.stroke(); poly(c, [-9, -56, -5, -73, -16 + Math.sin(t * 1.7) * 2, -86, 5, -75, 11, -56], col); c.fillStyle = '#ffe27a'; c.fillRect(-8.6, -60, 19, 2.8); for (const [x, y, r] of [[-1, -68, 1.7], [4, -64, 1.2], [-6, -77, 1.3]]) { c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); } break;
+        case 'rogue': hood(shade(col, 0.6)); poly(c, [-2, -48, 10, -48, 7, -41, -1, -41], '#241a30'); poly(c, [-9, -44, 9, -43, 5, -37, -8, -37], shade(col, 0.85)); break;
+        case 'ranger': poly(c, [-10, -54, -4, -65, 8, -63, 20, -53, 8, -55], shade(col, 0.8)); c.strokeStyle = '#e8473f'; c.lineWidth = 3; c.beginPath(); c.moveTo(-3, -60); c.quadraticCurveTo(-15, -69, -19 + Math.sin(t * 2) * 1.5, -79); c.stroke(); c.strokeStyle = INK; c.lineWidth = 1.6; poly(c, [-7, -56, -8, -45, -3, -51], '#a8622a', false); break;
+        case 'paladin': poly(c, [-8, -44, -9, -58, 1, -65, 11, -58, 11, -50, 4, -50, 4, -43], '#f2e6c0'); poly(c, [-8, -55, 11, -55, 11, -52, -8, -52], '#d6a438', false); poly(c, [-7, -57, -18, -66, -20, -78, -10, -70, -2, -62], '#ffffff'); c.globalCompositeOperation = 'lighter'; c.strokeStyle = 'rgba(255,225,130,0.85)'; c.lineWidth = 2.2; c.beginPath(); c.ellipse(1, -74 + Math.sin(t * 2), 11, 3.4, 0, 0, TAU); c.stroke(); c.globalCompositeOperation = 'source-over'; c.strokeStyle = INK; c.lineWidth = 1.6; break;
+        case 'warlock': hood('#1f3a36'); poly(c, [-9, -57, -12, -70, -3, -62, 1, -72, 5, -62, 13, -68, 9, -56], '#d8d0b8'); break;
+    }
 }
 export function drawMerchant(c: C, t: number, god: boolean) {
     c.lineWidth = 1.6; c.strokeStyle = INK; const b = god ? '#e9c451' : '#43a047', y = Math.sin(t * 1.8);

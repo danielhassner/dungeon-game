@@ -1,30 +1,39 @@
 import { COMPANION_NAMES, COMPANION_TEMPLATES } from '../data/companions';
-import { getRandomLoot, getRandomSpellbook, goldPile, ITEM_POOL } from '../data/items';
+import { getRandomLoot, getRandomSpellbook, goldPile, ITEM_POOL, legendaryDrop, lootMood } from '../data/items';
 import { QUEST_POOL } from '../data/quests';
 import type { Item, Quest } from '../data/types';
+import { ACHIEVEMENTS } from '../data/achievements';
+import { CLASSES, TWISTS, type Difficulty } from '../data/classes';
 import { BOSSES, ENEMY_DB, FINAL_DEPTH, floorDmg } from '../data/world';
 import { UI } from '../ui/UI';
+import { PadMenu } from '../ui/PadMenu';
 import { updateCompanion, updateEnemy, updateSummon } from './ai';
 import { audio } from './Audio';
 import { loadBinds, saveBinds } from './binds';
 import type { Entity } from './entity';
 import type { FieldEffect } from './FieldEffect';
+import * as journey from './journey';
+import { BTN, Pads } from './Pads';
+import { onHit, onKill, onLethal, react, scaleHit } from './powers';
+import { profile, saveProfile, type DailyInfo } from './profile';
+import { newSeed, rnd, seeded } from './rng';
+import { applyRules, difficultyOf, rules } from './rules';
 import { Fx } from './Fx';
 import { InputHandler, isTyping } from './Input';
 import { clamp, isoX, isoY, pick, TILE, unIso } from './iso';
 import { DOOR, Level, OPEN_DOOR, starterGear } from './Level';
-import { Player } from './Player';
+import { Player, type Controls } from './Player';
 import type { Portal } from './Portal';
 import { Projectile, type ShotOptions } from './Projectile';
 import { Renderer } from './Renderer';
-import { loadRecords, loadSettings, SAVE_VERSION, saveRecords, writeSave } from './save';
+import { clearSave, loadRecords, loadSettings, SAVE_VERSION, saveRecords, writeSave, type Slot } from './save';
 
-export interface GameOptions { sandbox?: boolean; color?: string; name?: string; save?: any; }
+export interface GameOptions { sandbox?: boolean; color?: string; name?: string; save?: any; classId?: string; difficulty?: string; familiar?: string | null; daily?: DailyInfo; seed?: string; }
 export interface HitOptions {
-    spell?: boolean; melee?: boolean; ranged?: boolean; dot?: boolean; quiet?: boolean;
+    spell?: boolean; melee?: boolean; ranged?: boolean; dot?: boolean; quiet?: boolean; /** Dealt by a power, which cannot set off more powers. */ proc?: boolean;
     by?: any; color?: string; knock?: number; angle?: number;
 }
-const INTERACTIVE = ['npc', 'recruitable_npc', 'chest', 'stairs-down', 'stairs-up', 'shrine', 'fountain'];
+const INTERACTIVE = ['npc', 'recruitable_npc', 'chest', 'stairs-down', 'stairs-up', 'shrine', 'fountain', 'well', 'rift', 'rift-home', 'relic'];
 
 export class Game {
     readonly ctx: CanvasRenderingContext2D;
@@ -42,9 +51,19 @@ export class Game {
     /** Rebuilt every frame: everyone on your side, every living monster, and everything you can hit. */
     friends: any[] = []; foes: Entity[] = []; private hittable: Entity[] = [];
 
-    cam = { x: 0, y: 0 }; zoom = 1; userZoom = 1; width = 0; height = 0;
+    cam = { x: 0, y: 0 }; zoom = 1; userZoom = 1; private baseZoom = 1; width = 0; height = 0;
     time = 0; hitstop = 0; isGameOver = false; won = false;
-    run = { kills: 0, gold: 0, time: 0, bosses: 0 };
+    run = { kills: 0, gold: 0, time: 0, bosses: 0, embers: 0 };
+    /** How this run was set up. */
+    difficulty: Difficulty; twists: string[] = []; daily: DailyInfo | null = null; seed: string; slot: Slot = 'saga';
+    /** Boons waiting to be chosen, rerolls left, and the deepest floor that has already paid out. */
+    pendingBoons = 0; rerolls = 0; deepest = 0;
+    trial: journey.Trial | null = null; pet: journey.Pet | null = null;
+    /** Player two, when a friend has picked up a second controller. */
+    second: Player | null = null; readonly pads = new Pads(); private menuPad: PadMenu; private usingPad = false;
+    /** The monster your companions were told to bring down first. */
+    focus: Entity | null = null;
+    slowmo = 0; inFight = false; private slow = 0; private banter = 30; private starfall = 4; photo = false;
     messageLog: string[] = [];
     usedNames = new Set<string>();
     /** The game is paused while anything is in here (menus, the map, the space bar...). */
@@ -58,9 +77,12 @@ export class Game {
         this.input = new InputHandler(canvas);
         this.fx.shakeEnabled = loadSettings().shake;
         this.isSandbox = opts.save ? opts.save.sandbox : !!opts.sandbox;
+        this.daily = opts.save ? opts.save.daily || null : opts.daily || null; if (this.daily) { this.slot = 'daily'; this.twists = this.daily.twists; }
+        this.difficulty = difficultyOf(this.daily ? 'normal' : opts.save ? opts.save.difficulty : opts.difficulty);
+        this.seed = this.daily?.seed || opts.save?.seed || opts.seed || newSeed();
         (window as any).game = this;
         this.renderer = new Renderer(this);
-        this.ui = new UI(this);
+        this.ui = new UI(this); this.menuPad = new PadMenu();
         this.resize();
         window.addEventListener('resize', () => this.resize());
 
@@ -68,14 +90,17 @@ export class Game {
             const s = opts.save;
             this.hero = Player.deserialize(s.hero); this.party = s.party.map(Player.deserialize);
             this.player = [this.hero, ...this.party][s.controlled] || this.hero;
-            this.gold = s.gold; this.skillPoints = s.skillPoints; this.quest = s.quest; this.run = s.run; this.won = s.won;
+            this.gold = s.gold; this.skillPoints = s.skillPoints; this.quest = s.quest; this.run = { ...this.run, ...s.run }; this.won = s.won;
+            this.pendingBoons = s.pendingBoons || 0; this.rerolls = s.rerolls || 0; this.deepest = s.deepest || s.currentDepth; this.time = this.run.time;
             this.usedNames = new Set(s.usedNames); this.currentDepth = s.currentDepth;
             for (const l of s.levels) this.levels.set(l.depth, Level.deserialize(l));
-            this.level = this.levels.get(this.currentDepth)!;
+            this.level = this.levels.get(this.currentDepth)!; applyRules(this.difficulty, this.allTwists);
             this.log('Your saga continues...');
         } else {
-            this.hero = this.player = Player.hero(0, 0, opts.color || '#f39c12', opts.name || 'The Traveler');
-            this.log('You descend into the dark...');
+            this.hero = this.player = Player.hero(0, 0, opts.color || '#f39c12', opts.name || 'The Traveler', this.daily?.classId || opts.classId, this.daily ? {} : profile.perks, this.daily ? null : opts.familiar);
+            if (!this.daily) { this.gold += 75 * (profile.perks.purse || 0); this.skillPoints += profile.perks.insight || 0; }
+            this.rerolls = 1 + (this.daily ? 0 : profile.perks.foresight || 0); this.count('runs');
+            this.log(`${CLASSES[this.hero.classId].icon} ${CLASSES[this.hero.classId].name}. ${CLASSES[this.hero.classId].story}`); this.log('You descend into the dark...');
             this.enterLevel(1, true);
             this.generateQuest(); this.save();
             if (this.isSandbox) {
@@ -84,7 +109,7 @@ export class Game {
             }
         }
         this.cam = { x: this.player.x, y: this.player.y };
-        this.refreshLists();
+        this.refreshLists(); this.updateMood(); this.pet = journey.newPet(this.hero);
         this.level.updateFog(this.player.x, this.player.y);
         this.bindKeys();
         window.addEventListener('pagehide', () => { if (this.isSafe()) this.save(); });
@@ -92,25 +117,29 @@ export class Game {
 
     // ── Setup ──────────────────────────────────────────────────────────────
     private resize() {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, this.crisp);
         this.width = window.innerWidth; this.height = window.innerHeight;
         this.canvas.width = Math.round(this.width * dpr); this.canvas.height = Math.round(this.height * dpr);
         this.setZoom(this.userZoom);
         this.renderer.resize(dpr);
     }
-    setZoom(z: number) { this.userZoom = clamp(z, 0.7, 1.6); this.zoom = clamp(Math.min(this.width / 1280, this.height / 720), 0.75, 1.7) * this.userZoom; }
+    setZoom(z: number) { this.userZoom = clamp(z, 0.7, 1.6); this.zoom = this.baseZoom = clamp(Math.min(this.width / 1280, this.height / 720), 0.75, 1.7) * this.userZoom; }
 
     private bindKeys() {
         this.canvas.addEventListener('wheel', e => { e.preventDefault(); this.setZoom(this.userZoom * (e.deltaY > 0 ? 0.93 : 1.07)); }, { passive: false });
         window.addEventListener('keydown', e => {
             if (isTyping(e) || this.ui.isRebinding) return;
             const k = this.keyBinds;
-            if (e.code === 'Escape') { e.preventDefault(); if (!this.ui.closeAll()) this.ui.toggleMenu(); return; }
+            if (this.photo) { e.preventDefault(); if (e.code === 'Escape' || e.code === k.photo) this.togglePhoto(); else if (e.code === 'Enter' && !e.repeat) this.ui.savePhoto(); return; }
+            if (e.code === 'Escape') { e.preventDefault(); if (this.ui.choosing) return; if (!this.ui.closeAll()) this.ui.toggleMenu(); return; }
             if (Object.values(k).includes(e.code)) e.preventDefault();
-            if (e.repeat || this.isGameOver) return;
+            if (e.repeat || this.isGameOver || this.ui.choosing) return;
             if (e.code === k.inventory) this.ui.toggleInventory();
             else if (e.code === k.map) this.ui.toggleMap();
             else if (e.code === k.skills) this.ui.toggleSkills();
+            else if (e.code === k.party) this.ui.toggleParty();
+            else if (e.code === k.chronicle) this.ui.toggleChronicle();
+            else if (e.code === k.photo) this.togglePhoto();
             else if (e.code === k.pause) this.setPause('manual', !this.pauses.has('manual'));
             else if (this.ui.tryBindKey(e.code)) return;
             else if (this.isPaused) return;
@@ -118,6 +147,8 @@ export class Game {
             else if (e.code === k.heal) this.player.quaff('health_potion', this);
             else if (e.code === k.mana) this.player.quaff('mana_potion', this);
             else if (e.code === k.swap) this.cycleCharacter();
+            else if (e.code === k.hold) this.toggleHold();
+            else if (e.code === k.focus) this.callFocus();
         });
     }
     setKeyBind(action: string, code: string) { this.keyBinds[action] = code; saveBinds(this.keyBinds); }
@@ -129,11 +160,20 @@ export class Game {
         this.input.consumeClick(); this.input.consumeClick(true); this.input.mouse.left = false;
     }
 
+    /** If the machine struggles for a while, first draw fewer pixels, then drop the sky and mist. */
+    private crisp = 2; private frames = 0; private spent = 0;
+    private easeOff(dt: number) {
+        if (this.isPaused || document.hidden) return; this.frames++; this.spent += dt; if (this.spent < 6) return;
+        const fps = this.frames / this.spent; this.frames = this.spent = 0; if (fps > 26) return;
+        if (this.crisp > 1 && window.devicePixelRatio > 1) { this.crisp = 1; this.resize(); }
+        else if (this.renderer.fancy) { this.renderer.fancy = false; this.log('Sky and mist are off to keep things smooth. You can turn them back on in Settings.'); }
+    }
     start() { this.lastTime = performance.now(); audio.startMusic(); requestAnimationFrame(t => this.loop(t)); }
     private loop(t: number) {
         requestAnimationFrame(n => this.loop(n));
         const dt = Math.min((t - this.lastTime) / 1000, 0.05); this.lastTime = t;
-        if (!this.isPaused && !this.isGameOver) this.update(dt);
+        this.readPads(dt); this.easeOff(dt);
+        if (!this.isPaused && !this.isGameOver) this.update(dt); else if (this.photo) this.panPhoto(dt);
         this.renderer.draw(dt);
         this.ui.update(dt);
     }
@@ -143,7 +183,12 @@ export class Game {
     targets() { return this.hittable; }
     get roster() { return [this.hero, ...this.party]; }
     get boss() { return this.foes.find(e => e.boss !== undefined && e.awake) || null; }
-    isSafe() { return !this.isGameOver && !this.foes.some(e => e.awake && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 800); }
+    get allTwists() { return this.level?.omen && !this.twists.includes(this.level.omen) ? [...this.twists, this.level.omen] : this.twists; }
+    /** One plain monster hit on this floor, before armor. */
+    get floorHit() { return floorDmg(this.currentDepth) * rules.dmg; }
+    /** You, and a friend if one has joined. */
+    get humans() { return this.second && this.second !== this.player ? [this.player, this.second] : [this.player]; }
+    isSafe() { return !this.isGameOver && !this.trial && !this.foes.some(e => e.awake && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 800); }
     private refreshLists() {
         const es = this.level.entities;
         this.foes = es.filter(e => e.type === 'enemy' && !e.dead);
@@ -156,6 +201,7 @@ export class Game {
     update(dt: number) {
         this.run.time += dt;
         if (this.hitstop > 0) { this.hitstop -= dt; dt *= 0.12; }
+        if (this.slowmo > 0) { this.slowmo -= dt; dt *= 0.35; }
         this.time += dt;
         const { player: p, level, input } = this;
         this.refreshLists();
@@ -163,11 +209,12 @@ export class Game {
 
         this.roster.forEach(c => c.tick(dt, this));
         if (this.isGameOver) return;
-        if (!this.player.downed) this.player.control(dt, this);
+        if (!this.player.downed) this.player.control(dt, this, this.playerControls());
+        if (this.second && !this.second.downed && this.pads.second) this.second.control(dt, this, this.pads.second.controls(this.second, this));
         if (this.level !== level) return; // Took the stairs.
-        level.updateFog(this.player.x, this.player.y, this.player.blindTimer > 0 ? 3 : 11);
+        level.updateFog(this.player.x, this.player.y, this.player.blindTimer > 0 ? 3 : 11, this.second && !this.second.downed ? this.second : undefined);
         level.updateFlow(this.player.x, this.player.y);
-        this.roster.filter(c => c !== this.player).forEach((c, i) => updateCompanion(c, dt, this, i));
+        this.roster.filter(c => c !== this.player && c !== this.second).forEach((c, i) => updateCompanion(c, dt, this, i));
 
         for (const e of [...level.entities]) {
             if (e.dead) continue;
@@ -177,7 +224,9 @@ export class Game {
             else if (e.type === 'spikes') this.updateSpikes(e, dt);
             if (this.isGameOver) return;
         }
-        this.separate();
+        this.separate(); journey.updateHazards(this);
+        if (this.pet) journey.updatePet(this, this.pet, dt);
+        if (this.trial) journey.updateTrial(this, this.trial, dt);
         for (const list of [this.portals, this.fields, this.projectiles] as { update: (...a: any[]) => void }[][]) list.forEach(o => list === (this.portals as any) ? (o as Portal).update(dt, this.player, this) : o.update(dt, this));
         this.portals = this.portals.filter(o => o.life > 0);
         this.fields = this.fields.filter(o => o.life > 0);
@@ -188,11 +237,20 @@ export class Game {
         this.updatePrompt();
         this.ui.checkDistance();
         const lead = 0.09, m = input.mousePosWorld, f = 1 - Math.exp(-dt * 9);
-        this.cam.x += (this.player.x + clamp((m.x - this.player.x) * lead, -45, 45) - this.cam.x) * f;
-        this.cam.y += (this.player.y + clamp((m.y - this.player.y) * lead, -45, 45) - this.cam.y) * f;
+        // With two players the camera sits between them and backs off as they spread out.
+        const two = this.second && !this.second.downed && !this.player.downed ? this.second : null, cx = two ? (two.x + this.player.x) / 2 : this.player.x, cy = two ? (two.y + this.player.y) / 2 : this.player.y, apart = two ? Math.hypot(two.x - this.player.x, two.y - this.player.y) : 0;
+        if (two && apart > 820) { const s = level.freeSpot(this.player.x + 40, this.player.y + 40); two.x = s.x; two.y = s.y; this.fx.spray(s.x, s.y, two.displayColor(), 20); audio.play('dash'); }
+        const z = this.baseZoom * (1 - clamp((apart - 320) / 1500, 0, 0.3)); this.zoom += (z - this.zoom) * f * 0.4;
+        this.cam.x += (cx + (two ? 0 : clamp((m.x - this.player.x) * lead, -45, 45)) - this.cam.x) * f;
+        this.cam.y += (cy + (two ? 0 : clamp((m.y - this.player.y) * lead, -45, 45)) - this.cam.y) * f;
 
         const danger = this.foes.some(e => e.awake && Math.hypot(e.x - p.x, e.y - p.y) < 620);
-        audio.intensity = this.boss ? 2 : danger ? 1 : 0;
+        audio.intensity = this.boss ? 2 : danger ? 1 : 0; this.inFight = danger || !!this.boss;
+        if (this.focus?.dead) this.focus = null;
+        if (this.allTwists.includes('starry') && this.inFight && (this.starfall -= dt) <= 0) { this.starfall = 1.6 + Math.random() * 2; journey.skyfall(this); }
+        if (!this.inFight && (this.banter -= dt) <= 0) { this.banter = 38 + Math.random() * 40; journey.speak(this, 'banter'); }
+        if ((this.slow += dt) > 1) { this.slow = 0; this.checkAchievements(); }
+        if (this.pendingBoons > 0 && !this.inFight && !this.isPaused && !this.player.downed) { this.pendingBoons--; this.ui.openBoons(); }
         if ((this.saveTimer += dt) > 15 && this.isSafe()) { this.saveTimer = 0; this.save(); }
     }
 
@@ -208,10 +266,11 @@ export class Game {
         }
     }
     private updateDrop(e: Entity, dt: number) {
-        const p = this.player, d = Math.hypot(p.x - e.x, p.y - e.y), gold = e.item!.id === 'gold_pile';
+        const gold = e.item!.id === 'gold_pile', p = this.humans.filter(h => !h.downed).sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y))[0] || this.player, d = Math.hypot(p.x - e.x, p.y - e.y);
         e.age = (e.age || 0) + dt;
         if (e.age < 0.35) return;
-        if (gold && d < 190) { const s = Math.min(1, 620 * dt / Math.max(d, 1)); e.x += (p.x - e.x) * s; e.y += (p.y - e.y) * s; }
+        const reach = gold ? (p.has('magnet') || this.pet?.id === 'wisp' ? 620 : 190) : p.has('magnet') && p.inventory.includes(null) ? 420 : 0;
+        if (d < reach) { const s = Math.min(1, 620 * dt / Math.max(d, 1)); e.x += (p.x - e.x) * s; e.y += (p.y - e.y) * s; }
         if (d > 46) { e.full = false; return; }
         if (gold) { this.addGold(e.item!.value); e.dead = true; }
         else if (p.addItem(e.item!)) { e.dead = true; this.log(`Picked up: ${e.item!.name}`); audio.play('pickup'); this.fx.spray(e.x, e.y, '#f9ca24', 8); }
@@ -222,7 +281,7 @@ export class Game {
         e.up = e.phase > 2.2;
         if (!(before <= 2.2 && e.phase > 2.2)) return;
         const hit = (o: any) => Math.abs(o.x - e.x) < 38 && Math.abs(o.y - e.y) < 38;
-        this.friends.filter(hit).forEach(f => this.damageFriend(f, null, 6 + floorDmg(this.currentDepth) * 0.9, {}));
+        this.friends.filter(hit).forEach(f => this.damageFriend(f, null, 6 + this.floorHit * 0.9, {}));
         this.foes.filter(f => hit(f) && f.boss === undefined).forEach(f => this.damageEnemy(f, 30 + this.currentDepth * 12, { color: '#cfd6e0' }));
     }
 
@@ -238,13 +297,15 @@ export class Game {
             if (o.spell) { dmg *= 1 + by.stats.spell / 100; if (by.powerTimer > 0) dmg *= 2; }
             if (o.melee && by.warCryTimer > 0) dmg *= 1.5;
             if (by.weakenTimer > 0) dmg *= 0.7;
+            dmg = scaleHit(this, by, e, dmg);
             if (Math.random() < by.critChance) { crit = true; dmg *= 1.8; }
         }
         if (e.cursedTimer > 0) dmg *= 1.5;
+        if (this.allTwists.includes('glass')) dmg *= 1.6;
         dmg = Math.max(1, dmg * (o.dot ? 1 : 0.92 + Math.random() * 0.16));
         e.hp! -= dmg;
         if (!o.dot) { e.flash = 0.12; e.hurtAt = this.time; }
-        this.fx.text(e.x, e.y, `${Math.round(dmg)}${crit ? '!' : ''}`, crit ? '#ffd23f' : o.color || '#fff', crit ? 28 : o.quiet ? 14 : 19, 50 + this.radius(e));
+        this.fx.number(e, e.x, e.y, dmg, crit ? '#ffd23f' : o.color || '#fff', crit ? 28 : o.quiet ? 14 : 19, 50 + this.radius(e), crit);
         if (!o.quiet) {
             const a = o.angle ?? (o.by ? Math.atan2(e.y - o.by.y, e.x - o.by.x) : Math.random() * 6.28);
             this.fx.spray(e.x, e.y, this.bloodColor(e), crit ? 12 : 6, 170);
@@ -253,7 +314,8 @@ export class Game {
             if (crit && by === this.player) { this.fx.kick(5); this.hitstop = Math.max(this.hitstop, 0.05); }
         }
         if (by && o.melee && !o.dot && by.stats.lifesteal) by.heal(dmg * by.stats.lifesteal / 100);
-        if (e.hp! <= 0) this.kill(e, !!o.melee);
+        if (by && !o.dot) onHit(this, by, e, dmg, crit, o);
+        if (e.hp! <= 0) this.kill(e, !!o.melee, by);
     }
 
     applyEffect(e: Entity, effect: string | undefined, dmg: number, time?: number) {
@@ -261,6 +323,7 @@ export class Game {
         const boss = e.boss !== undefined;
         // Guardians shrug off hard control, but it still slows them down.
         if (boss && ['root', 'petrify', 'fear', 'blind', 'enchant'].includes(effect)) { e.slowTimer = Math.max(e.slowTimer || 0, 1); return; }
+        react(this, e, effect, dmg); if (e.dead) return;
         const set = (k: string, v: number) => e[k] = Math.max(e[k] || 0, v);
         switch (effect) {
             case 'slow': set('slowTimer', time ?? 4); break;
@@ -272,6 +335,7 @@ export class Game {
             case 'weaken': set('weakenTimer', time ?? 5); break;
             case 'blind': set('blindTimer', time ?? 3); break;
             case 'curse': set('cursedTimer', time ?? 5); break;
+            case 'chain': set('shockTimer', 3); break;
             case 'petrify': set('petrifiedTimer', time ?? 5); break;
         }
     }
@@ -279,6 +343,7 @@ export class Game {
     damageFriend(f: any, source: any, dmg: number, o: { effect?: string; kx?: number; ky?: number; knock?: number; dot?: boolean; color?: string; projectile?: boolean } = {}) {
         if (!f || f.dead || f.downed || this.isGameOver || !(dmg > 0)) return;
         if (source?.weakenTimer > 0) dmg *= 0.6;
+        if (this.allTwists.includes('glass') && !o.dot) dmg *= 1.6;
         if (!(f instanceof Player)) {
             f.hp -= dmg; f.flash = 0.12; this.fx.text(f.x, f.y, `${Math.round(dmg)}`, '#ff9a9a', 14);
             if (f.hp <= 0) { f.dead = true; this.fx.spray(f.x, f.y, '#c9b8ff', 16); }
@@ -286,9 +351,14 @@ export class Game {
         }
         if (!o.dot) {
             if (f.etherealTimer > 0 || f.fortressTimer > 0) { this.fx.text(f.x, f.y, 'IMMUNE', '#dfe9ff', 15); return; }
-            if (f.invuln > 0) { this.fx.text(f.x, f.y, 'DODGE', '#aef3ff', 15); return; }
+            if (f.invuln > 0) {
+                // Rolling through a blow at the last moment slows the world for a heartbeat.
+                if (f.dashCd > 0.75 && !(f.proc.dodge > this.time)) { f.proc.dodge = this.time + 0.6; this.count('dodges'); f.charge(6); this.slowmo = 0.22; this.fx.text(f.x, f.y, 'PERFECT DODGE', '#aef3ff', 18, 84); this.fx.burst('ring', f.x, f.y, '#aef3ff', 0.35, { r: 70 }); audio.play('star', 0.5); }
+                else if (!(f.proc.dodge > this.time)) this.fx.text(f.x, f.y, 'DODGE', '#aef3ff', 15); return;
+            }
+            if (f.ward) { f.ward = false; this.fx.burst('shield_burst', f.x, f.y, '#ffe9a0', 0.5); this.fx.text(f.x, f.y, 'WARDED', '#ffe9a0', 16); audio.play('parry', 0.6); return; }
             if (f.parryTimer > 0) {
-                this.fx.burst('shield_burst', f.x, f.y, '#f1c40f', 0.4); audio.play('parry'); this.fx.kick(7); this.hitstop = 0.09;
+                this.fx.burst('shield_burst', f.x, f.y, '#f1c40f', 0.4); audio.play('parry'); this.fx.kick(7); this.hitstop = 0.09; this.count('parries'); f.charge(12);
                 this.fx.text(f.x, f.y, 'PARRY!', '#ffe27a', 24);
                 if (source?.type === 'enemy') { this.damageEnemy(source, dmg * 3 + f.weaponDamage, { melee: true, by: f, knock: 80 }); this.applyEffect(source, 'petrify', 0, 1.2); }
                 return;
@@ -300,7 +370,8 @@ export class Game {
         this.fx.text(f.x, f.y, `-${Math.round(dmg)}`, o.color || '#ff6b6b', f === this.player ? 21 : 15);
         if (!o.dot) {
             f.flash = 0.15; this.fx.spray(f.x, f.y, '#d43a3a', 8, 150);
-            if (o.knock && (o.kx || o.ky)) { const l = Math.hypot(o.kx!, o.ky!) || 1; this.level.move(f, o.kx! / l * o.knock, o.ky! / l * o.knock); }
+            f.charge(dmg / f.maxHp * 22);
+            if (o.knock && (o.kx || o.ky) && !f.has('titanblood')) { const l = Math.hypot(o.kx!, o.ky!) || 1; this.level.move(f, o.kx! / l * o.knock, o.ky! / l * o.knock); }
             if (f === this.player) { this.fx.kick(Math.min(14, 3 + dmg / f.maxHp * 50)); audio.play('hurt'); this.ui.hurt(dmg / f.maxHp); }
             if (f.stats.thorns && source?.type === 'enemy' && !o.projectile) this.damageEnemy(source, f.stats.thorns, { color: '#ffb0d0', quiet: true });
             switch (o.effect) {
@@ -314,7 +385,7 @@ export class Game {
                 case 'knockback': if (o.kx || o.ky) { const l = Math.hypot(o.kx!, o.ky!) || 1; this.level.move(f, o.kx! / l * 120, o.ky! / l * 120); } break;
             }
         }
-        if (f.hp <= 0) this.fall(f);
+        if (f.hp <= 0) { if (!onLethal(this, f)) this.fall(f); } else if (f === this.player && f.hp < f.maxHp * 0.25 && !(f.proc.cry > this.time)) { f.proc.cry = this.time + 30; journey.speak(this, 'low'); }
     }
 
     /** A party member drops to zero health. The run only ends once everybody is down. */
@@ -326,21 +397,25 @@ export class Game {
         const standing = this.roster.filter(c => !c.downed);
         if (!standing.length) { this.gameOver(); return; }
         this.ui.toast(`${f.name} has fallen! Revive them.`);
-        if (f === this.player) this.controlCharacter(standing.reduce((a, b) => Math.hypot(a.x - f.x, a.y - f.y) < Math.hypot(b.x - f.x, b.y - f.y) ? a : b));
+        const free = standing.filter(c => c !== this.second);
+        if (f === this.player && free.length) this.controlCharacter(free.reduce((a, b) => Math.hypot(a.x - f.x, a.y - f.y) < Math.hypot(b.x - f.x, b.y - f.y) ? a : b));
     }
     private gameOver() {
         this.isGameOver = true; audio.play('death'); audio.intensity = 0;
         this.log('You have been eviscerated...');
-        this.updateRecords(); this.ui.showDeath();
+        this.updateRecords(); if (this.daily) clearSave('daily'); saveProfile(); this.ui.showDeath();
     }
     private updateRecords() {
         if (this.isSandbox) return;
+        profile.stats.deepest = Math.max(profile.stats.deepest, this.currentDepth);
+        if (this.daily) { const b = profile.daily[this.daily.date]; if (!b || this.currentDepth > b.floor || (this.currentDepth === b.floor && this.run.kills > b.kills)) profile.daily[this.daily.date] = { floor: this.currentDepth, kills: this.run.kills }; }
+        saveProfile();
         const r = loadRecords();
         saveRecords({ depth: Math.max(r.depth, this.currentDepth), kills: Math.max(r.kills, this.run.kills), victories: r.victories });
     }
 
     // ── Monsters ───────────────────────────────────────────────────────────
-    private bloodColor(e: Entity) { return ({ Slime: '#2ecc71', Skeleton: '#e8e2d0', 'Animated Tome': '#e8dcc0', 'Scrap Drone': '#ffb060', 'Clockwork Soldier': '#ffb060', 'Fire Elemental': '#ff9a3a', 'Frost Golem': '#bfe6ff', 'Gold Golem': '#ffd75a' } as Record<string, string>)[e.enemyType!] || (e.boss !== undefined ? e.baseColor! : '#c0392b'); }
+    private bloodColor(e: Entity) { return ({ Slime: '#2ecc71', Skeleton: '#e8e2d0', 'Animated Tome': '#e8dcc0', 'Scrap Drone': '#ffb060', 'Clockwork Soldier': '#ffb060', 'Fire Elemental': '#ff9a3a', 'Frost Golem': '#bfe6ff', 'Gold Golem': '#ffd75a', Thornling: '#8fd06a', 'Dream Moth': '#f0c8ff', 'Star Jelly': '#bfeaff', 'Astral Sentinel': '#a9b8ff', 'Treasure Imp': '#ffd75a' } as Record<string, string>)[e.enemyType!] || (e.boss !== undefined ? e.baseColor! : '#c0392b'); }
     wake(e: Entity) {
         if (e.awake) return;
         e.awake = true;
@@ -375,11 +450,12 @@ export class Game {
         this.log(`${e.enemyType} is now fighting for you!`);
     }
 
-    kill(e: Entity, melee: boolean) {
+    kill(e: Entity, melee: boolean, by: Player | null = null) {
         if (e.dead) return;
         e.dead = true; e.hp = 0;
         const { level, fx } = this, boss = e.boss !== undefined, def = ENEMY_DB[e.enemyType!] || ENEMY_DB['Skeleton'], d = this.currentDepth;
-        this.run.kills++;
+        this.run.kills++; this.count('kills'); if (!this.isSandbox) profile.bestiary[e.enemyType!] = (profile.bestiary[e.enemyType!] || 0) + 1;
+        journey.storyEvent(this, 'kills'); if (e.elite) this.gainEmbers(1);
         fx.spray(e.x, e.y, this.bloodColor(e), boss ? 60 : 20, boss ? 420 : 230);
         fx.burst('soul', e.x, e.y, e.baseColor || '#fff', 0.7);
         level.decals.push({ x: e.x, y: e.y, r: 20 * (e.size || 1), color: this.bloodColor(e), rot: Math.random() * 6 });
@@ -404,18 +480,23 @@ export class Game {
                 level.entities.push(m); fx.spray(e.x, e.y, '#7bed9f', 20); this.log('A zombie has reanimated!'); audio.play('dark', 0.6);
             });
         }
-        if (e.elite === 'volatile') fx.warn({ x: e.x, y: e.y, r: 130, life: 0.9, color: '#ffa132', fire: () => { fx.burst('explosion', e.x, e.y, '#ffa132', 0.5, { r: 150 }); fx.kick(9); audio.play('boom'); this.friends.forEach(f => { if (Math.hypot(f.x - e.x, f.y - e.y) < 130) this.damageFriend(f, null, floorDmg(d) * 2, {}); }); } });
+        if (e.elite === 'volatile' || (this.allTwists.includes('volatile') && !boss && !e.isSmall)) fx.warn({ x: e.x, y: e.y, r: 130, life: 0.9, color: '#ffa132', fire: () => { fx.burst('explosion', e.x, e.y, '#ffa132', 0.5, { r: 150 }); fx.kick(9); audio.play('boom'); this.friends.forEach(f => { if (Math.hypot(f.x - e.x, f.y - e.y) < 130) this.damageFriend(f, null, this.floorHit * 2, {}); }); } });
+        onKill(this, by || this.player, e);
 
         // Spoils
         if (!e.summoned) {
             let g = (8 + Math.random() * 16) * (1 + d * 0.2) * Math.sqrt(def.gold || 1) * (e.elite ? 2.5 : 1) * (boss ? 14 : 1) * (e.isSmall ? 0.4 : 1);
             if (e.midasTimer > 0) g *= 4;
+            if (this.allTwists.includes('gilded')) g *= 2;
             const piles = boss ? 7 : e.midasTimer > 0 ? 3 : 1;
             for (let i = 0; i < piles; i++) this.drop(e.x, e.y, goldPile(Math.max(1, Math.round(g / piles))), 26 + i * 14);
             const loot: Item[] = [];
+            journey.setLootMood(this);
+            if (e.enemyType === 'Treasure Imp') { loot.push(...journey.impSpoils(this)); this.ui.toast('Got it!', '', 'The imp drops everything it ever stole'); }
+            if (boss && !this.trial && Math.random() < 0.55 + (this.hero.has('fortune') ? 0.25 : 0)) loot.push(legendaryDrop(d));
             if (boss) loot.push(...getRandomLoot(d + 2, 1100 + d * 130, 3, false, 1), getRandomSpellbook());
             else if (e.elite) loot.push(...getRandomLoot(d, 350 + d * 80, 1, false, 1));
-            else if (!e.isSmall && Math.random() < 0.24) loot.push(...getRandomLoot(d, 170 + d * 60, 1));
+            else if (!e.isSmall && Math.random() < 0.24 * rules.loot) loot.push(...getRandomLoot(d, 170 + d * 60, 1));
             if (!e.isSmall && Math.random() < (boss ? 1 : 0.12)) loot.push({ ...ITEM_POOL['health_potion'] });
             if (e.carriesKey) { this.drop(e.x, e.y, { ...ITEM_POOL['vault_key'] }, 40); this.log('The enemy carried a gleaming key!'); }
             if (loot.length) level.entities.push({ x: e.x, y: e.y, type: 'chest', isCorpse: true, isSpecial: boss, inventory: loot, dead: false });
@@ -423,13 +504,14 @@ export class Game {
         if (boss) this.bossDefeated(e);
     }
     private bossDefeated(e: Entity) {
-        this.level.bossAlive = false; this.run.bosses++; this.skillPoints += 2;
+        this.level.bossAlive = false; this.run.bosses++; this.skillPoints += 2; this.count('bosses'); this.slowmo = 0.9; this.gainEmbers(6 + this.currentDepth); this.fx.burst('ult', e.x, e.y, e.baseColor!, 1.6);
+        journey.storyEvent(this, 'boss'); journey.speak(this, 'boss'); if (!this.trial) this.pendingBoons++;
         this.fx.kick(26); audio.play('victory'); this.trackQuest('boss');
         this.level.entities.forEach(o => { if (o.type === 'enemy' && o.summoned) this.fx.after(Math.random(), () => this.kill(o, false)); });
         this.log(`${e.enemyType} is slain! The way down opens. (+2 Skill Points)`);
         this.ui.toast(`${e.enemyType} is slain`, 'boss');
-        if (this.currentDepth === FINAL_DEPTH && !this.won) {
-            this.won = true;
+        if (this.currentDepth === FINAL_DEPTH && !this.won && !this.trial) {
+            this.won = true; this.count('wins'); this.gainEmbers(40);
             if (!this.isSandbox) { const r = loadRecords(); saveRecords({ ...r, victories: r.victories + 1 }); }
             this.fx.after(2.5, () => this.ui.showVictory());
         }
@@ -441,7 +523,7 @@ export class Game {
             fx.warn({ x: e.x, y: e.y, r: 140, life: 0.3, color: '#ff7a3a', fire: () => {
                 fx.burst('explosion', e.x, e.y, '#ff8a3a', 0.5, { r: 170 }); fx.spray(e.x, e.y, '#ffb35a', 26, 340); fx.kick(12); audio.play('boom');
                 this.targets().forEach(o => { if (Math.hypot(o.x - e.x, o.y - e.y) < 150) { this.damageEnemy(o, 60 + this.currentDepth * 28, { color: '#ffb35a', by: e, knock: 90 }); this.applyEffect(o, 'burn', 60); } });
-                this.friends.forEach(f => { if (Math.hypot(f.x - e.x, f.y - e.y) < 120) this.damageFriend(f, e, floorDmg(this.currentDepth) * 1.6, { kx: f.x - e.x, ky: f.y - e.y, knock: 90 }); });
+                this.friends.forEach(f => { if (Math.hypot(f.x - e.x, f.y - e.y) < 120) this.damageFriend(f, e, this.floorHit * 1.6, { kx: f.x - e.x, ky: f.y - e.y, knock: 90 }); });
             } });
             return;
         }
@@ -463,6 +545,8 @@ export class Game {
     // ── Interaction ────────────────────────────────────────────────────────
     private updatePrompt() {
         const p = this.player; this.prompt = null; let best = 118;
+        // Player two can only lend a hand up; everything else would interrupt player one.
+        if (this.second && !this.second.downed && this.pads.second?.hit(BTN.a) && !this.pads.second.down(BTN.rb) && !this.pads.second.down(BTN.lb) && !this.pads.second.down(BTN.lt)) { const s = this.second, c = this.roster.find(r => r.downed && Math.hypot(r.x - s.x, r.y - s.y) < 118); if (c) this.revive(c); }
         const offer = (x: number, y: number, label: string, run: () => void, bias = 0) => { const d = Math.hypot(p.x - x, p.y - y) + bias; if (d < best) { best = d; this.prompt = { x, y, label, run }; } };
         for (const c of this.roster) if (c.downed) offer(c.x, c.y, `Revive ${c.name}`, () => this.revive(c), -40);
         for (const e of this.level.entities) {
@@ -480,6 +564,10 @@ export class Game {
             case 'stairs-up': return `Climb to floor ${this.currentDepth - 1}`;
             case 'shrine': return 'Pray at the shrine';
             case 'fountain': return 'Drink from the fountain';
+            case 'well': return `Make a wish (${journey.wishCost(this)} gold)`;
+            case 'rift': return e.secret ? 'Look into the rift' : 'Enter the rift';
+            case 'rift-home': return 'Go home';
+            case 'relic': return `Pick up: ${e.name}`;
             default: return e.isCorpse ? 'Loot remains' : e.isSpecial ? 'Open vault chest' : 'Open chest';
         }
     }
@@ -501,8 +589,9 @@ export class Game {
         this.log('Door unlocked!'); this.ui.toast('Vault opened'); audio.play('door'); this.fx.kick(5);
         this.fx.spray((tx + 0.5) * TILE, (ty + 0.5) * TILE, '#ffd75a', 24);
     }
-    private revive(c: Player) {
+    revive(c: Player) {
         c.downed = false; c.hp = c.maxHp * 0.4; c.invuln = 1;
+        c.say = pick(['“I saw a very bright garden.”', '“Five more minutes...”', '“I owe you one.”']); c.sayTimer = 3.5;
         this.fx.burst('heal_burst', c.x, c.y, '#ffe9a0', 0.9); audio.play('heal'); this.log(`${c.name} is back on their feet!`);
     }
     interact(e: Entity) {
@@ -515,6 +604,10 @@ export class Game {
                 e.used = true; this.roster.forEach(c => { if (c.downed) this.revive(c); c.heal(c.maxHp, this); c.burnTimer = c.poisonTimer = 0; });
                 this.fx.burst('heal_burst', e.x, e.y, '#7fe3ff', 1); audio.play('heal'); this.log('Cool water washes your wounds away.'); break;
             case 'shrine': this.openShrine(e); break;
+            case 'well': { const m = journey.makeWish(this, e); this.log(m); this.ui.toast(m); break; }
+            case 'rift': this.ui.openChoice(e, 'A TEAR IN THE WORLD', e.secret ? 'The rift is warm, and it is looking back at you. Whatever is in there has been dreaming about this moment.' : 'Cold light and distant music. Three waves wait on the other side, then a gift. You cannot leave until it is over.', [{ label: '🌀 Step through', run: () => journey.openRift(this, e) }, { label: 'Not today', run: () => 0 }]); break;
+            case 'rift-home': journey.leaveRift(this); break;
+            case 'relic': e.dead = true; audio.play('boon'); this.fx.burst('level', e.x, e.y, '#ffe9a0', 1); this.log(`Found: ${e.name}`); journey.storyEvent(this, 'relic', e.role); break;
             case 'chest':
                 if (!e.opened) { e.opened = true; if (!e.isCorpse) { audio.play('door', 0.6); this.fx.spray(e.x, e.y, '#ffd75a', 16); this.trackQuest('loot'); } }
                 this.ui.openLoot(e); break;
@@ -538,14 +631,16 @@ export class Game {
     // ── Party ──────────────────────────────────────────────────────────────
     private rollCompanion() {
         const names = COMPANION_NAMES.filter(n => !this.usedNames.has(n)); if (!names.length) return null;
-        const name = pick(names), t = pick(COMPANION_TEMPLATES), gear = starterGear(t.role);
+        // Prefer someone the party does not have yet. Rolled on their own seed, so who you travel with never changes the floor around them.
+        const have = new Set(this.party.map(c => c.role)), fresh = COMPANION_TEMPLATES.filter(t => !have.has(t.role));
+        const [name, t, gear] = seeded(`friend:${rnd()}`, () => { const n = pick(names), who = pick(fresh.length ? fresh : COMPANION_TEMPLATES); return [n, who, starterGear(who.role)] as const; });
         this.usedNames.add(name);
         return { type: 'recruitable_npc', name, role: t.role, icon: t.icon, story: t.story, hp: t.hp, maxHp: t.hp, damage: t.damage, color: t.color, dead: false, ...gear };
     }
     recruit(e: Entity) {
         if (this.party.length >= 3) { this.log('Your party is full! (Max 3)'); audio.play('deny'); return false; }
         const c = Player.companion(e, Math.max(1, this.hero.level));
-        this.party.push(c); e.dead = true;
+        this.party.push(c); journey.placeRelics(this); e.dead = true;
         this.fx.burst('heal_burst', c.x, c.y, c.color, 0.9); audio.play('quest');
         this.log(`${c.name} joined your party!`); this.ui.toast(`${c.name} joins you`);
         return true;
@@ -553,11 +648,12 @@ export class Game {
     controlCharacter(c: Player) {
         if (c === this.player || this.isGameOver) return;
         if (c.downed) { this.log(`${c.name} is down. Reach them to help.`); audio.play('deny'); return; }
+        if (c === this.second) { this.log(`${c.name} is in good hands already.`); audio.play('deny'); return; }
         this.player = c; this.fx.burst('shield_burst', c.x, c.y, c.displayColor(), 0.5); audio.play('ui');
         this.log(`You now control ${c.name}.`); this.ui.refresh();
     }
     private cycleCharacter() {
-        const up = this.roster.filter(c => !c.downed);
+        const up = this.roster.filter(c => !c.downed && c !== this.second);
         if (up.length > 1) this.controlCharacter(up[(up.indexOf(this.player) + 1) % up.length]);
     }
 
@@ -565,26 +661,116 @@ export class Game {
     enterLevel(d: number, down: boolean) {
         if (d < 1) return;
         this.currentDepth = d;
-        if (!this.levels.has(d)) this.levels.set(d, new Level(d, { sandbox: this.isSandbox, companion: () => this.rollCompanion() }));
+        if (!this.levels.has(d)) {
+            // Everyone who plays the same seed walks the same halls, so nothing personal may leak in here.
+            journey.setLootMood(this); if (this.daily) { lootMood.sets = []; lootMood.legend = 0; }
+            this.levels.set(d, seeded(`${this.seed}:${d}`, () => { const omen = this.isSandbox ? null : journey.rollOmen(d); applyRules(this.difficulty, omen ? [...this.twists, omen] : this.twists); const l = new Level(d, { sandbox: this.isSandbox, companion: () => this.rollCompanion() }); l.omen = omen; return l; }));
+            // The dungeon notices when you bring friends.
+            const n = this.party.length; if (n) for (const e of this.levels.get(d)!.entities) if (e.type === 'enemy') { const k = 1 + n * (e.boss !== undefined ? 0.24 : 0.16); e.hp = Math.round(e.hp! * k); e.maxHp = Math.round(e.maxHp! * k); }
+        }
         const level = this.level = this.levels.get(d)!;
         if (this.isSandbox && d === 1) level.spawnGodMerchant();
-        this.projectiles = []; this.fields = []; this.portals = []; this.portalMark = null; this.fx.clear();
+        applyRules(this.difficulty, this.allTwists);
         const from = level.entities.find(e => e.type === (down ? 'stairs-up' : 'stairs-down'));
         const at = level.freeSpot(from ? from.x + 70 : level.spawnX, from ? from.y + 40 : level.spawnY);
-        this.roster.forEach((c, i) => {
-            if (c.downed) { c.downed = false; c.hp = c.maxHp * 0.3; }
-            const s = c === this.player ? at : level.freeSpot(at.x + Math.cos(i * 2) * 46, at.y + Math.sin(i * 2) * 46);
-            c.x = s.x; c.y = s.y; c.invuln = 1.2;
-        });
-        level.invalidate(); level.updateFog(at.x, at.y); level.updateFlow(at.x, at.y);
-        this.cam = { x: at.x, y: at.y };
+        this.moveTo(level, at.x, at.y);
+        if (d > this.deepest) { if (d > 1) { this.pendingBoons++; this.gainEmbers(2 + Math.floor(d / 2)); journey.storyEvent(this, 'floors'); } this.deepest = d; }
+        journey.placeRelics(this);
         this.trackQuest('depth', undefined, d);
         this.refreshLists();
         const biome = level.biomeAt(at.x, at.y).name;
         this.log(`Floor ${d}: ${biome}`); this.ui.toast(`Floor ${d}`, 'big', biome);
+        if (level.omen) { const t = TWISTS[level.omen]; this.log(`An omen hangs over this floor. ${t.name}: ${t.desc}`); this.fx.after(1.6, () => this.ui.toast(journey.twistName(t.id), '', t.desc)); }
         if (level.bossAlive) this.log('Something vast stirs on this floor...');
         audio.play('stairs'); this.updateRecords(); this.save();
     }
+
+    /** Puts everyone somewhere, on this floor or another, and clears whatever was in the air. */
+    moveTo(level: Level, x: number, y: number) {
+        this.level = level; this.focus = null;
+        this.projectiles = []; this.fields = []; this.portals = []; this.portalMark = null; this.fx.clear();
+        this.roster.forEach((c, i) => {
+            if (c.downed) { c.downed = false; c.hp = c.maxHp * 0.3; }
+            const s = level.freeSpot(c === this.player ? x : x + Math.cos(i * 2) * 46, c === this.player ? y : y + Math.sin(i * 2) * 46);
+            c.x = s.x; c.y = s.y; c.invuln = 1.2; c.order = 'follow'; c.safe = null; c.vx = c.vy = 0;
+        });
+        const p = this.player; level.invalidate(); level.updateFog(p.x, p.y); level.updateFlow(p.x, p.y);
+        this.cam = { x: p.x, y: p.y }; if (this.pet) { this.pet.x = p.x - 40; this.pet.y = p.y - 40; }
+        this.refreshLists(); this.updateMood();
+    }
+    updateMood() { audio.setMood(this.level.biomeMap[Math.floor(this.player.y / TILE)]?.[Math.floor(this.player.x / TILE)] || 'crypt'); }
+
+    // ── Orders ─────────────────────────────────────────────────────────────
+    toggleHold() {
+        const c = this.party.filter(o => o !== this.player && o !== this.second); if (this.player !== this.hero) c.push(this.hero); if (!c.length) { this.log('There is nobody to give orders to.'); return; }
+        const hold = c.some(o => o.order !== 'hold'); c.forEach(o => { o.order = hold ? 'hold' : 'follow'; o.holdAt = { x: o.x, y: o.y }; });
+        this.fx.text(this.player.x, this.player.y, hold ? 'Hold here!' : 'With me!', '#cfeaff', 18, 90); audio.play('ui'); this.log(hold ? 'Your companions hold their ground.' : 'Your companions follow you.');
+    }
+    callFocus() {
+        const m = this.input.mousePosWorld; let best: Entity | null = null, min = 190;
+        for (const e of this.foes) { if (e.disguised || this.level.fogAt(e.x, e.y) !== 2) continue; const d = Math.hypot(e.x - m.x, e.y - m.y); if (d < min) { min = d; best = e; } }
+        this.focus = best === this.focus ? null : best; audio.play('ui'); if (this.focus) { this.fx.text(this.focus.x, this.focus.y, 'Focus!', '#ffb36a', 18, 90); if (!this.focus.awake) this.wake(this.focus); }
+    }
+
+    // ── Controls ───────────────────────────────────────────────────────────
+    private playerControls(): Controls {
+        const { input: i, keyBinds: k } = this, down = (a: string) => i.isDown(k[a]), dx = +(down('moveRight') || i.isDown('ArrowRight')) - +(down('moveLeft') || i.isDown('ArrowLeft')), dy = +(down('moveDown') || i.isDown('ArrowDown')) - +(down('moveUp') || i.isDown('ArrowUp'));
+        if (i.consumeClick(true)) this.interactAt(i.mousePosWorld.x, i.mousePosWorld.y);
+        const keys: Controls = {
+            dir: i.stick || (dx || dy ? { x: dx + dy, y: dy - dx } : null), aim: i.mousePosWorld, dash: down('dash'), attack: i.mouse.left || i.consumeClick(), ultimate: down('ultimate'),
+            spells: [1, 2, 3, 4, 5, 6, 7, 8].map(n => down(`spell${n}`)), melee: [1, 2, 3, 4].map(n => down(`melee${n}`)),
+        };
+        const pad = this.pads.first, c = pad ? pad.controls(this.player, this) : null, out = Pads.merge(keys, c, this.usingPad);
+        if (this.usingPad) i.mousePosWorld = out.aim; return out;
+    }
+    /** Nudges a thumbstick onto the monster it is roughly pointing at. */
+    assist(p: Player, at: { x: number; y: number }, auto: boolean) {
+        const want = Math.atan2(at.y - p.y, at.x - p.x); let best = null as Entity | null, min = Infinity;
+        for (const e of this.foes) {
+            const d = Math.hypot(e.x - p.x, e.y - p.y); if (d > 560 || e.disguised || !this.level.lineOfSight(p.x, p.y, e.x, e.y)) continue;
+            const off = Math.abs(Math.atan2(Math.sin(Math.atan2(e.y - p.y, e.x - p.x) - want), Math.cos(Math.atan2(e.y - p.y, e.x - p.x) - want))); if (!auto && off > 0.4) continue;
+            const s = auto ? d * (1 + off * 0.35) : off * 400 + d * 0.2; if (s < min) { min = s; best = e; }
+        }
+        return best ? { x: best.x, y: best.y } : at;
+    }
+    private readPads(dt: number) {
+        const { pads: q } = this; if (!q.poll()) { if (this.second && !q.second) this.leaveSecond(); return; }
+        if (q.first?.used) this.usingPad = true; else if (this.input.keys.size || this.input.mouse.moved) this.usingPad = false; this.input.mouse.moved = false;
+        for (const p of q.all.values()) if (p.hit(BTN.view)) { if (p === q.second) { q.second = null; this.leaveSecond(); } else if (!this.second) { q.second = p; if (q.first === p) q.first = null; this.joinSecond(); } }
+        if (this.second && !q.second) this.leaveSecond();
+        const p = q.first; if (!p) return;
+        if (this.ui.anyWindow || this.isGameOver) { this.menuPad.update(p, dt, () => { if (!this.ui.choosing) this.ui.closeAll(); }); return; }
+        this.menuPad.clear();
+        if (p.hit(BTN.menu)) { this.ui.toggleMenu(); return; } if (this.isPaused) return;
+        if (p.down(BTN.lb) || p.down(BTN.rb) || p.down(BTN.lt)) return;
+        if (p.hit(BTN.a)) this.prompt?.run(); if (p.hit(BTN.up)) this.player.quaff('health_potion', this); if (p.hit(BTN.down)) this.player.quaff('mana_potion', this); if (p.hit(BTN.left)) this.toggleHold(); if (p.hit(BTN.right)) this.callFocus(); if (p.hit(BTN.l3)) this.cycleCharacter();
+    }
+    /** A friend sits down. They take over a companion, or bring a twin soul if you travel alone. */
+    joinSecond() {
+        const near = this.roster.filter(c => c !== this.player && !c.downed).sort((a, b) => Math.hypot(a.x - this.player.x, a.y - this.player.y) - Math.hypot(b.x - this.player.x, b.y - this.player.y))[0];
+        if (near) this.second = near;
+        else {
+            if (this.party.length >= 3) { this.pads.second = null; return; }
+            const id = pick(['warrior', 'mage', 'rogue'].filter(c => c !== this.hero.classId)), s = this.level.freeSpot(this.player.x + 50, this.player.y + 50), c = Player.hero(s.x, s.y, CLASSES[id].color, 'Twin Soul', id);
+            c.isHero = false; c.role = 'Twin Soul'; while (c.level < this.hero.level) c.gainXp(500, this); c.hp = c.maxHp; this.party.push(c); this.second = c;
+        }
+        this.fx.burst('level', this.second.x, this.second.y, this.second.displayColor(), 1); audio.play('boon'); this.ui.toast('Player two has entered', 'big', `Playing ${this.second.name}`);
+    }
+    leaveSecond() { if (!this.second) return; this.ui.toast('Player two has left'); this.second = null; }
+
+    // ── Photo mode ─────────────────────────────────────────────────────────
+    togglePhoto() { this.photo = !this.photo; this.setPause('photo', this.photo); document.body.classList.toggle('photo', this.photo); if (!this.photo) this.setZoom(1); }
+    private panPhoto(dt: number) { const { input: i, keyBinds: k } = this, dx = +i.isDown(k.moveRight) - +i.isDown(k.moveLeft), dy = +i.isDown(k.moveDown) - +i.isDown(k.moveUp); if (!dx && !dy) return; const v = unIso(dx * 420 * dt, dy * 420 * dt); if (Math.hypot(this.cam.x + v.x - this.player.x, this.cam.y + v.y - this.player.y) < 700) { this.cam.x += v.x; this.cam.y += v.y; } }
+
+    // ── What outlives the run ──────────────────────────────────────────────
+    count(k: keyof typeof profile.stats) { if (!this.isSandbox) profile.stats[k]++; }
+    gainEmbers(n: number) { if (this.isSandbox) return; n = Math.max(1, Math.round(n * this.difficulty.embers)); profile.embers += n; this.run.embers += n; }
+    checkAchievements() {
+        if (this.isSandbox) return;
+        for (const a of ACHIEVEMENTS) if (!profile.achievements.includes(a.id) && a.done(profile, this)) { profile.achievements.push(a.id); profile.embers += a.embers; this.run.embers += a.embers; saveProfile(); this.ui.toast(`${a.icon} ${a.name}`, 'ach', `${a.desc} +${a.embers} embers`); audio.play('boon', 0.7); }
+    }
+    foundLegend(it: Item) { journey.speak(this, 'legend'); if (this.isSandbox || !it.legend || profile.legends.includes(it.legend)) return; profile.legends.push(it.legend); }
+    dropGold(x: number, y: number, n: number) { this.drop(x, y, goldPile(Math.max(1, Math.round(n)))); }
 
     // ── Gold and quests ────────────────────────────────────────────────────
     addGold(n: number) {
@@ -626,10 +812,11 @@ export class Game {
     serialize() {
         return {
             version: SAVE_VERSION, savedAt: Date.now(), sandbox: this.isSandbox, currentDepth: this.currentDepth, gold: this.gold, skillPoints: this.skillPoints, quest: this.quest,
+            difficulty: this.difficulty.id, daily: this.daily, seed: this.seed, pendingBoons: this.pendingBoons, rerolls: this.rerolls, deepest: this.deepest,
             hero: this.hero.serialize(), party: this.party.map(p => p.serialize()), controlled: this.roster.indexOf(this.player),
             run: this.run, won: this.won, usedNames: [...this.usedNames], levels: [...this.levels.values()].map(l => l.serialize())
         };
     }
     /** Sandbox runs never touch the saved adventure. */
-    save() { if (this.isGameOver || this.isSandbox || !this.quest) return false; const ok = writeSave(this.serialize()); if (!ok) this.log('Could not save: browser storage is full or blocked.'); return ok; }
+    save() { if (this.isGameOver || this.isSandbox || !this.quest || this.trial) return false; saveProfile(); const ok = writeSave(this.serialize(), this.slot); if (!ok) this.log('Could not save: browser storage is full or blocked.'); return ok; }
 }

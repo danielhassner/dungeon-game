@@ -6,8 +6,9 @@ import { $, draggable, el } from './dom';
 
 const GROUPS: [string, [string, string][]][] = [
     ['Movement', [['moveUp', 'Move up'], ['moveDown', 'Move down'], ['moveLeft', 'Move left'], ['moveRight', 'Move right'], ['dash', 'Dodge']]],
-    ['Actions', [['interact', 'Interact'], ['heal', 'Drink healing potion'], ['mana', 'Drink mana elixir'], ['swap', 'Switch character'], ['pause', 'Pause']]],
-    ['Windows', [['inventory', 'Inventory'], ['map', 'Map'], ['skills', 'Skills and spellbook']]],
+    ['Actions', [['interact', 'Interact'], ['heal', 'Drink healing potion'], ['mana', 'Drink mana elixir'], ['swap', 'Switch character'], ['pause', 'Pause'], ['ultimate', 'Ultimate']]],
+    ['Companions', [['hold', 'Hold or follow'], ['focus', 'Focus on a monster'], ['party', 'Fellowship']]],
+    ['Windows', [['inventory', 'Inventory'], ['map', 'Map'], ['skills', 'Skills and spellbook'], ['chronicle', 'Chronicle'], ['photo', 'Photo mode']]],
     ['Melee abilities', [1, 2, 3, 4].map(n => [`melee${n}`, `Melee ability ${n}`])],
     ['Spells', [1, 2, 3, 4, 5, 6, 7, 8].map(n => [`spell${n}`, `Spell ${n}`])],
 ] as [string, [string, string][]][];
@@ -50,8 +51,10 @@ class SettingsPanel {
             i.oninput = () => { s[k] = Number(i.value); Object.assign(audio.settings, { [k]: s[k] }); audio.applySettings(); saveSettings(s); };
             i.onchange = () => { audio.play('coin'); i.blur(); }; row.append(i); box.append(row);
         }
-        const row = el('label', 'slider', '<span>Screen shake</span>'), c = el('input'); c.type = 'checkbox'; c.checked = s.shake;
-        c.onchange = () => { s.shake = c.checked; saveSettings(s); if (this.game) this.game.fx.shakeEnabled = c.checked; c.blur(); }; row.append(c); box.append(row);
+        for (const [k, label] of [['shake', 'Screen shake'], ['fancy', 'Mist, sky and glow (turn off if it runs slowly)']] as const) {
+            const row = el('label', 'slider', `<span>${label}</span>`), c = el('input'); c.type = 'checkbox'; c.checked = s[k];
+            c.onchange = () => { s[k] = c.checked; saveSettings(s); if (this.game) { this.game.fx.shakeEnabled = s.shake; this.game.renderer.fancy = s.fancy; } c.blur(); }; row.append(c); box.append(row);
+        }
     }
     private draw(msg = 'Click a key to change it.') {
         $('bind-msg').textContent = msg;
@@ -69,6 +72,7 @@ class SettingsPanel {
         const m = el('section', '', '<h4>Mouse</h4>');
         for (const [n, k] of [['Attack', 'Left click'], ['Interact', 'Right click'], ['Zoom', 'Wheel']]) m.append(el('div', 'bind', `<span>${n}</span><span class="key fixed">${k}</span>`));
         list.append(m);
+        const p = el('section', '', '<h4>Controller</h4>'); for (const [n, k] of [['Attack', 'RT or X'], ['Dodge', 'B'], ['Interact', 'A'], ['Ultimate', 'Y'], ['Spells', 'RB or LB + A B X Y'], ['Melee abilities', 'LT + A B X Y'], ['Potion, elixir', 'D-pad up, down'], ['Hold, focus', 'D-pad left, right'], ['Menu', 'Start'], ['Join as player two', 'View / Share']]) p.append(el('div', 'bind', `<span>${n}</span><span class="key fixed">${k}</span>`)); list.append(p);
     }
 }
 export const settings = new SettingsPanel();

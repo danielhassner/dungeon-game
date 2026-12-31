@@ -15,6 +15,7 @@
       <div class="torch right-torch"><img src="./torch.svg" alt="" /><div class="torch-glow"></div></div>
       <div class="skeleton-container"><img src="./skeleton.svg" alt="" class="skeleton" /></div>
       <div id="bat-container"></div>
+      <div id="motes"></div>
       <div class="vignette"></div>
       <main class="home-screen">
         <header class="game-title">
@@ -24,6 +25,8 @@
         <nav class="menu">
           <button id="load-btn" class="menu-btn primary" hidden>CONTINUE SAGA<small id="save-info"></small></button>
           <button id="start-btn" class="menu-btn">START ADVENTURE</button>
+          <button id="daily-btn" class="menu-btn">DAILY DUNGEON<small id="daily-info"></small></button>
+          <div class="menu-pair"><button id="sanctum-btn" class="menu-btn">SANCTUM</button><button id="chronicle-btn" class="menu-btn">CHRONICLE</button></div>
           <button id="sandbox-btn" class="menu-btn">SANDBOX MODE</button>
           <button id="controls-btn" class="menu-btn">CONTROLS &amp; SETTINGS</button>
           <button id="quit-btn" class="menu-btn quiet" hidden>ABANDON QUEST</button>
@@ -35,15 +38,21 @@
     <!-- Hero creation -->
     <div id="color-picker-overlay" hidden>
       <div id="color-wheel-wrapper">
-        <h2>SELECT THY AURA</h2>
-        <div class="picker-row">
-          <canvas id="color-wheel-canvas" width="300" height="300"></canvas>
+        <h2>WHO GOES INTO THE DARK?</h2>
+        <div class="creator">
+          <div id="class-list"></div>
           <div class="hero-preview">
-            <canvas id="hero-preview-canvas" width="360" height="440"></canvas>
-            <span id="color-hex-display">#f39c12</span>
+            <canvas id="hero-preview-canvas" width="440" height="500"></canvas>
+            <label class="name-field"><input id="hero-name" type="text" maxlength="20" placeholder="The Traveler" aria-label="Thy name" autocomplete="off" spellcheck="false" /></label>
+            <div class="aura-row"><canvas id="color-wheel-canvas" width="300" height="300" title="Choose thy aura"></canvas><div><b>Select thy aura</b><span id="color-hex-display">#f39c12</span></div></div>
+          </div>
+          <div class="creator-side">
+            <div id="class-detail"></div>
+            <h4>Difficulty</h4><div id="difficulty-list" class="picks"></div><p id="difficulty-desc" class="hint"></p>
+            <h4>Familiar</h4><div id="familiar-list" class="picks"></div>
+            <label class="seed-field">Seed <input id="seed-input" type="text" maxlength="32" placeholder="random" autocomplete="off" spellcheck="false" /></label>
           </div>
         </div>
-        <label class="name-field">Thy name <input id="hero-name" type="text" maxlength="20" placeholder="The Traveler" autocomplete="off" spellcheck="false" /></label>
         <div class="color-picker-actions">
           <button id="color-back-btn" class="menu-btn quiet">GO BACK</button>
           <button id="color-confirm-btn" class="menu-btn primary">DESCEND</button>
@@ -74,7 +83,7 @@
 
       <aside id="map-corner">
         <canvas id="mini-map-canvas" width="380" height="300"></canvas>
-        <div id="stat-depth"></div>
+        <div id="stat-depth"></div><div id="omens"></div>
         <div id="quest-tracker"><b id="qt-name"></b><div class="bar quest"><i id="qt-bar"></i><span id="qt-text"></span></div></div>
       </aside>
 
@@ -82,13 +91,16 @@
 
       <div id="action-bar">
         <div id="melee-hotbar"></div>
+        <button id="ult"><span id="ult-icon"></span><kbd id="ult-key"></kbd></button>
         <div id="spell-hotbar"></div>
         <div id="belt"></div>
       </div>
       <div id="menu-buttons">
         <button id="inventory-toggle"><span>🎒</span></button>
         <button id="skills-toggle"><span>🌟</span></button>
+        <button id="party-toggle" title="Fellowship"><span>🤝</span></button>
         <button id="map-toggle"><span>🗺️</span></button>
+        <button id="chronicle-toggle" title="Chronicle"><span>📖</span></button>
         <button id="menu-toggle"><span>⚙️</span></button>
       </div>
 
@@ -130,12 +142,28 @@
         <div id="map-legend"></div>
       </div>
 
+      <!-- Companions, boons, sets -->
+      <div id="party-panel" class="window parchment" hidden>
+        <header class="drag-handle"><h3>Fellowship</h3><button class="close-btn" data-close="party-panel" aria-label="Close">✕</button></header>
+        <div id="party-body"></div>
+      </div>
+
+      <!-- A boon on every new floor -->
+      <div id="boon-screen" hidden>
+        <h2>CHOOSE A BOON</h2><p id="boon-line"></p>
+        <div id="boon-cards"></div>
+        <div id="boon-actions"></div>
+      </div>
+
+      <div id="photo-bar"><span>Move with your walking keys, zoom with the wheel</span><button id="photo-save" class="btn big">Save picture</button><button id="photo-exit" class="btn">Done</button></div>
+
       <!-- Pause menu -->
       <div id="game-menu" class="window parchment" hidden>
         <header class="drag-handle"><h3>Paused</h3><button class="close-btn" data-close="game-menu" aria-label="Close">✕</button></header>
         <div class="menu-content">
           <button id="resume-btn" class="menu-btn">CONTINUE PLAYING</button>
           <button id="save-btn" class="menu-btn">SAVE GAME</button>
+          <button id="photo-btn" class="menu-btn">PHOTO MODE</button>
           <button id="game-controls-btn" class="menu-btn">CONTROLS &amp; SETTINGS</button>
           <button id="main-menu-btn" class="menu-btn">SAVE &amp; EXIT</button>
           <p id="run-stats" class="hint"></p>
@@ -159,6 +187,16 @@
         <div id="bind-list"></div>
         <button id="reset-binds" class="btn">Reset all keys</button>
       </div>
+    </div>
+
+    <div id="chronicle-panel" class="window parchment" hidden>
+      <header class="drag-handle"><h3>The Chronicle</h3><button class="close-btn" id="close-chronicle" aria-label="Close">✕</button></header>
+      <div class="tabs" id="chronicle-tabs"><button data-tab="bestiary">Bestiary</button><button data-tab="deeds">Achievements</button><button data-tab="sets">Sets</button><button data-tab="legends">Legends</button></div>
+      <div id="chronicle-body"></div>
+    </div>
+    <div id="sanctum-panel" class="window parchment" hidden>
+      <header class="drag-handle"><h3>The Sanctum</h3><button class="close-btn" id="close-sanctum" aria-label="Close">✕</button></header>
+      <div id="sanctum-body"></div>
     </div>
 
     <div id="confirm-box" hidden><div class="parchment"><p id="confirm-text"></p><div class="row"><button id="confirm-no" class="btn">Cancel</button><button id="confirm-yes" class="btn danger"></button></div></div></div>

@@ -1,4 +1,6 @@
 import type { Affix, AffixStat, Item } from './types';
+import { rnd } from '../engine/rng';
+import { LEGENDS, setOf, STAT_TEXT } from './powers';
 import { SPELL_DB } from './spells';
 import { SPELL_SKILL_TREE } from './skills';
 
@@ -46,11 +48,8 @@ export const weapons = [
 
 /** Items whose display name differs from the file name of their artwork. */
 const IMAGE_ALIASES: Record<string, string> = { "Nomad's Wraps": "Nomad's Breeches" };
-/** Item names that have no artwork yet (they fall back to an emoji icon). */
-const NO_IMAGE = new Set<string>(['Phoenix Vest', ...armors.boots.filter(b => b !== 'Void Treads')]);
-
 export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`;
-const itemImage = (name: string) => NO_IMAGE.has(name) ? '' : asset(`items/${IMAGE_ALIASES[name] || name}.png`);
+const itemImage = (name: string) => asset(`items/${IMAGE_ALIASES[name] || name}.webp`);
 
 // Every material is a real step up from the last one.
 export const MATERIAL_TIERS: Record<string, { rarity: Item['rarity']; weapon: number; armor: number; depth: number }> = {
@@ -141,15 +140,9 @@ function initDB() {
 }
 initDB();
 
-const AFFIXES: { stat: AffixStat; min: number; max: number; text: (v: number) => string }[] = [
-    { stat: 'crit', min: 4, max: 12, text: v => `+${v}% critical chance` },
-    { stat: 'lifesteal', min: 2, max: 6, text: v => `${v}% of melee damage heals you` },
-    { stat: 'hp', min: 15, max: 50, text: v => `+${v} maximum health` },
-    { stat: 'speed', min: 4, max: 10, text: v => `+${v}% movement speed` },
-    { stat: 'spell', min: 8, max: 25, text: v => `+${v}% spell damage` },
-    { stat: 'thorns', min: 10, max: 35, text: v => `Attackers take ${v} damage` },
-    { stat: 'regen', min: 1, max: 4, text: v => `Regenerate ${v} health per second` },
-    { stat: 'gold', min: 10, max: 40, text: v => `+${v}% gold found` },
+const AFFIXES: { stat: AffixStat; min: number; max: number }[] = [
+    { stat: 'crit', min: 4, max: 12 }, { stat: 'lifesteal', min: 2, max: 6 }, { stat: 'hp', min: 15, max: 50 }, { stat: 'speed', min: 4, max: 10 }, { stat: 'spell', min: 8, max: 25 },
+    { stat: 'thorns', min: 10, max: 35 }, { stat: 'regen', min: 1, max: 4 }, { stat: 'gold', min: 10, max: 40 }, { stat: 'damage', min: 4, max: 12 }, { stat: 'cdr', min: 4, max: 10 },
 ];
 /** Tempering: raises an item's main stat for gold, up to +10. */
 export const MAX_TEMPER = 10;
@@ -165,13 +158,13 @@ const AFFIX_COUNT: Record<Item['rarity'], [number, number]> = { iron: [0, 1], st
 export function enchantItem(it: Item, depth: number, bonus = 0): Item {
     if (!(EQUIP_TYPES as readonly string[]).includes(it.type)) return it;
     const [lo, hi] = AFFIX_COUNT[it.rarity];
-    const count = Math.min(3, lo + Math.floor(Math.random() * (hi - lo + 1)) + bonus);
+    const count = Math.min(3, lo + Math.floor(rnd() * (hi - lo + 1)) + bonus);
     const pool = [...AFFIXES];
     const affixes: Affix[] = [];
     for (let i = 0; i < count; i++) {
-        const a = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
-        const v = Math.round(a.min + (a.max - a.min) * Math.random() * Math.min(1, 0.4 + depth * 0.08));
-        affixes.push({ stat: a.stat, value: v, label: a.text(v) });
+        const a = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
+        const v = Math.round(a.min + (a.max - a.min) * rnd() * Math.min(1, 0.4 + depth * 0.08));
+        affixes.push({ stat: a.stat, value: v, label: STAT_TEXT[a.stat](v) });
     }
     return affixes.length ? { ...it, affixes, price: Math.floor(it.price * (1 + affixes.length * 0.2)) } : { ...it };
 }
@@ -180,25 +173,44 @@ export function enchantItem(it: Item, depth: number, bonus = 0): Item {
 const foundAt = (it: Item) => MATERIAL_TIERS[it.name.split(' ')[0]]?.depth || 1;
 const isSkillTreeBook = (it: Item) => it.type === 'spellbook' && !!SPELL_SKILL_TREE[it.id.replace('spellbook_', '')];
 
+/** What the loot tables should lean towards right now. Set by the game before it rolls anything. */
+export const lootMood = { sets: [] as string[], legend: 0 };
+
+/** Turns a piece of gear into a legendary: one more bonus, and a named power. */
+export function makeLegendary(it: Item, depth: number, key?: string): Item {
+    const slot = it.type === 'weapon' ? 'weapon' : 'armor', keys = Object.keys(LEGENDS).filter(k => LEGENDS[k].slots.includes(slot)), legend = key || keys[Math.floor(rnd() * keys.length)];
+    const e = enchantItem({ ...it, affixes: undefined }, depth, 2);
+    return { ...e, legend, name: `${it.name}, ${LEGENDS[legend].title}`, value: Math.round(it.value * 1.12), price: Math.round(e.price * 1.8) };
+}
+const isGear = (it: Item) => (EQUIP_TYPES as readonly string[]).includes(it.type);
+export const gearAt = (depth: number, limit = 1e9) => Object.values(ITEM_POOL).filter(it => isGear(it) && it.id !== 'start_dagger' && it.price <= limit && foundAt(it) <= depth);
+/** A guaranteed legendary for guardians, trials and wishes. */
+export function legendaryDrop(depth: number): Item {
+    const all = gearAt(depth).sort((a, b) => a.price - b.price), top = all.slice(Math.floor(all.length * 0.55));
+    return makeLegendary(top[Math.floor(rnd() * top.length)], depth);
+}
+
 /** Random loot worth up to `limit` gold. Better items are favoured the deeper you are. */
-export function getRandomLoot(depth: number, limit: number, count = 1 + Math.floor(Math.random() * 2), sandbox = false, bonusAffix = 0): Item[] {
+export function getRandomLoot(depth: number, limit: number, count = 1 + Math.floor(rnd() * 2), sandbox = false, bonusAffix = 0): Item[] {
     const items = Object.values(ITEM_POOL).filter(it =>
         it.type !== 'key' && it.id !== 'start_dagger' && it.price <= limit && (sandbox || (!isSkillTreeBook(it) && foundAt(it) <= depth)));
+    // Pieces of a set you have started turn up more often than chance would have it.
+    const wanted = lootMood.sets.length ? items.filter(it => isGear(it) && lootMood.sets.includes(setOf(it.name)!)) : [];
     const out: Item[] = [];
     for (let i = 0; i < count && items.length; i++) {
         // Best of two rolls: keeps variety while leaning towards what the floor can afford.
-        const a = items[Math.floor(Math.random() * items.length)], b = items[Math.floor(Math.random() * items.length)];
-        out.push(enchantItem(a.price > b.price ? a : b, depth, bonusAffix));
+        const from = wanted.length && rnd() < 0.3 ? wanted : items, a = from[Math.floor(rnd() * from.length)], b = from[Math.floor(rnd() * from.length)], it = a.price > b.price ? a : b;
+        out.push(isGear(it) && depth > 1 && rnd() < 0.015 + lootMood.legend ? makeLegendary(it, depth) : enchantItem(it, depth, bonusAffix));
     }
     return out;
 }
 
 export function getRandomSpellbook(sandbox = false): Item {
     const books = Object.values(ITEM_POOL).filter(it => it.type === 'spellbook' && (sandbox || !isSkillTreeBook(it)));
-    return { ...books[Math.floor(Math.random() * books.length)] };
+    return { ...books[Math.floor(rnd() * books.length)] };
 }
 
 export const goldPile = (value: number): Item => ({
-    id: 'gold_pile', name: `${value} Gold Coins`, type: 'potion', value, price: 0, icon: '🪙', image: asset('items/money_bag.png'),
+    id: 'gold_pile', name: `${value} Gold Coins`, type: 'potion', value, price: 0, icon: '🪙', image: asset('items/money_bag.webp'),
     desc: 'A small pile of gold coins.', rarity: 'mithril'
 });

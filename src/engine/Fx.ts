@@ -4,7 +4,7 @@ import { rand } from './iso';
 export interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; color: string; grav: number; glow: boolean; }
 /** Larger scripted effect such as a shockwave, cone or crater. */
 export interface Burst { x: number; y: number; life: number; max: number; type: string; color: string; angle?: number; r?: number; runeChar?: string; }
-export interface FloatText { x: number; y: number; z: number; vx: number; life: number; max: number; text: string; color: string; size: number; }
+export interface FloatText { x: number; y: number; z: number; vx: number; life: number; max: number; text: string; color: string; size: number; value?: number; key?: unknown; }
 /** A marked danger zone that goes off after a short delay, giving you time to move. */
 export interface Telegraph { x: number; y: number; r: number; life: number; max: number; color: string; angle?: number; len?: number; fire: () => void; }
 
@@ -30,6 +30,14 @@ export class Fx {
         // Numbers scatter sideways so a flurry of hits stays readable.
         const j = /^-?\d/.test(text) ? rand(-22, 22) : 0;
         this.texts.push({ x: x + j, y: y - j, z: z + (j ? rand(-8, 14) : 0), vx: rand(-22, 22), life: 0.95, max: 0.95, text, color, size });
+    }
+    /** Damage numbers. Quick hits on the same target add up in one growing number instead of piling on top of each other. */
+    number(key: unknown, x: number, y: number, value: number, color: string, size: number, z: number, crit = false) {
+        const t = this.texts.find(o => o.key === key && o.max - o.life < 0.45 && o.value! >= 0);
+        if (t) { t.value! += value; t.text = `${Math.round(t.value!)}${crit || t.text.endsWith('!') ? '!' : ''}`; if (crit || value > t.value! * 0.5) t.color = color; t.size = Math.min(34, Math.max(t.size, size) + 0.8); t.life = Math.max(t.life, t.max * 0.86); return; }
+        const crowd = this.texts.filter(o => o.value !== undefined && Math.hypot(o.x - x, o.y - y) < 60).length;
+        this.text(x, y, `${Math.round(value)}${crit ? '!' : ''}`, color, crowd > 4 && !crit ? size * 0.8 : size, z + Math.min(4, crowd) * 13);
+        Object.assign(this.texts[this.texts.length - 1], { value, key });
     }
     kick(power: number) { if (this.shakeEnabled) this.shake = Math.min(26, Math.max(this.shake, power)); }
     warn(t: Omit<Telegraph, 'max'>) { this.telegraphs.push({ ...t, max: t.life }); }

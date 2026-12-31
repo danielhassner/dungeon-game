@@ -1,4 +1,4 @@
-export type AffixStat = 'crit' | 'lifesteal' | 'hp' | 'speed' | 'spell' | 'thorns' | 'regen' | 'gold';
+export type AffixStat = 'crit' | 'lifesteal' | 'hp' | 'speed' | 'spell' | 'thorns' | 'regen' | 'gold' | 'damage' | 'armor' | 'cdr';
 export interface Affix { stat: AffixStat; value: number; label: string; }
 
 export interface Item {
@@ -6,6 +6,8 @@ export interface Item {
     value: number; price: number; icon: string; image: string; desc: string; rarity: 'iron' | 'steel' | 'mithril' | 'dragon';
     /** Bonus stats rolled when the item drops as loot. */
     affixes?: Affix[];
+    /** Key into LEGENDS: a named power on top of everything else. */
+    legend?: string;
     /** Times the merchant has improved it. */
     temper?: number;
 }

@@ -3,6 +3,9 @@ import { MERCHANT_DIALOGUES } from '../data/dialogue';
 import { byType, EQUIP_TYPES, ITEM_POOL, MAX_TEMPER, reforge, reforgeCost, temper, temperCost, temperGain, weaponClass, type EquipSlot } from '../data/items';
 import { MELEE_ABILITY_DB, MELEE_SKILL_TREE, SPELL_SKILL_TREE } from '../data/skills';
 import { SPELL_DB } from '../data/spells';
+import { TWISTS } from '../data/classes';
+import { bagText, boonById, boonText, LEGENDS, PATRONS, POWERS, setNeed, setOf, SETS, type Boon } from '../data/powers';
+import { STORIES } from '../data/stories';
 import type { Item, Quest } from '../data/types';
 import { audio } from '../engine/Audio';
 import { keyLabel } from '../engine/binds';
@@ -12,6 +15,9 @@ import { Level } from '../engine/Level';
 import type { Player } from '../engine/Player';
 import { heroLook } from '../engine/Renderer';
 import { loadSave } from '../engine/save';
+import { chapterDone, chapterOf, finishChapter, rollBoons, takeBoon } from '../engine/journey';
+import { castUltimate, ultimateOf } from '../engine/powers';
+import { chronicle } from './Chronicle';
 import { drawHero } from '../render/sprites';
 import { $, button, draggable, el, esc, icon, reboot, setClass, setHidden, setHtml, setText, setVar } from './dom';
 import { MapView } from './MapView';
@@ -41,10 +47,13 @@ export class UI {
 
     constructor(private game: Game) {
         this.map = new MapView(game); this.touch = new Touch(game);
-        ['inventory-panel', 'interaction-panel', 'skill-tree-panel', 'map-panel', 'game-menu'].forEach(id => draggable($(id)));
+        ['inventory-panel', 'interaction-panel', 'skill-tree-panel', 'map-panel', 'party-panel', 'game-menu'].forEach(id => draggable($(id)));
         document.querySelectorAll<HTMLElement>('[data-close]').forEach(b => b.onclick = () => this.close(b.dataset.close!));
         const bind = (id: string, run: () => void) => { $(id).onclick = () => { $(id).blur(); audio.play('ui'); run(); }; };
-        bind('inventory-toggle', () => this.toggleInventory()); bind('skills-toggle', () => this.toggleSkills()); bind('map-toggle', () => this.toggleMap()); bind('menu-toggle', () => this.toggleMenu());
+        bind('inventory-toggle', () => this.toggleInventory()); bind('skills-toggle', () => this.toggleSkills()); bind('map-toggle', () => this.toggleMap()); bind('menu-toggle', () => this.toggleMenu()); bind('party-toggle', () => this.toggleParty()); bind('chronicle-toggle', () => this.toggleChronicle());
+        $('ult').onclick = () => { if (!game.isPaused && !game.isGameOver) castUltimate(game, game.player, game.input.mousePosWorld); };
+        $('ult').onmouseenter = e => { const u = ultimateOf(game.player); this.tip(`<div class="tt-card"><h4>${u.icon} ${esc(u.name)}</h4><p class="tt-stat">Ultimate · ${Math.floor(game.player.ult)}% charged</p><p class="tt-desc">${esc(u.desc)}</p><p class="tt-note">Fills as you fight, dodge and parry.</p></div>`, e); }; $('ult').onmouseleave = () => this.hideTooltip();
+        bind('photo-save', () => this.savePhoto()); bind('photo-exit', () => game.togglePhoto()); bind('photo-btn', () => { this.closeAll(); game.togglePhoto(); });
         bind('resume-btn', () => this.close('game-menu')); bind('game-controls-btn', () => settings.open(game));
         bind('save-btn', () => { const ok = game.save(); this.toast(ok ? 'Game saved' : game.isSandbox ? 'Sandbox runs are not saved' : 'Could not save'); });
         bind('main-menu-btn', () => { game.save(); reboot('home'); });
@@ -61,7 +70,7 @@ export class UI {
     private close(id: string) {
         if (!this.isOpen(id)) return;
         $(id).hidden = true; this.hideTooltip();
-        const pause = ({ 'skill-tree-panel': 'skills', 'map-panel': 'map', 'game-menu': 'menu' } as Record<string, string>)[id];
+        const pause = ({ 'skill-tree-panel': 'skills', 'map-panel': 'map', 'party-panel': 'party', 'game-menu': 'menu' } as Record<string, string>)[id];
         if (pause) this.game.setPause(pause, false);
         if (id === 'skill-tree-panel') { this.picked = null; $('game-view').classList.remove('assigning'); }
         if (id === 'interaction-panel') { const wasShop = this.mode === 'shop' || this.mode === 'loot'; this.source = null; this.mode = null; $('game-view').classList.remove('shopping'); this.game.setPause('talk', false); if (wasShop) this.close('inventory-panel'); }
@@ -70,9 +79,61 @@ export class UI {
     closeAll() {
         if (!$('confirm-box').hidden) { $('confirm-box').hidden = true; return true; }
         if (settings.isOpen) { settings.close(); return true; }
+        if (chronicle.isOpen) { chronicle.close(); return true; }
         let any = false;
-        for (const id of ['interaction-panel', 'inventory-panel', 'skill-tree-panel', 'map-panel', 'game-menu']) if (this.isOpen(id)) { this.close(id); any = true; }
+        for (const id of UI.WINDOWS) if (this.isOpen(id)) { this.close(id); any = true; }
         return any;
+    }
+    private static WINDOWS = ['interaction-panel', 'inventory-panel', 'skill-tree-panel', 'map-panel', 'party-panel', 'game-menu'];
+    get anyWindow() { return this.choosing || settings.isOpen || chronicle.isOpen || !$('confirm-box').hidden || UI.WINDOWS.some(id => this.isOpen(id)); }
+    toggleChronicle() { if (chronicle.isOpen) chronicle.close(); else chronicle.open(this.game); }
+
+    // ── Boons ──────────────────────────────────────────────────────────────
+    /** True while a boon has to be picked. There is no closing that window without choosing. */
+    choosing = false;
+    openBoons() {
+        const { game: g } = this, list = rollBoons(g); if (!list.length) return;
+        this.closeAll(); this.choosing = true; g.setPause('boons', true); $('boon-screen').hidden = false; audio.play('boon');
+        const patron = PATRONS[list[Math.floor(Math.random() * list.length)].patron]; $('boon-line').textContent = `${patron.name}: “${patron.line}”`; $('boon-line').style.color = patron.color;
+        const draw = (options: Boon[]) => {
+            const box = $('boon-cards'); box.innerHTML = '';
+            options.forEach((b, i) => {
+                const p = PATRONS[b.patron], have = g.hero.boons[b.id] || 0, c = el('button', `boon-card tier${b.tier}`, `<i class="halo"></i><span class="glyph">${b.icon}</span><em>${esc(p.name)}</em><b>${esc(b.name)}</b><p>${esc(boonText(b))}</p><small>${b.power ? b.tier === 3 ? 'Grand power' : 'Power' : have ? `You have ${have} of ${b.max}` : `Stacks up to ${b.max}`}</small><kbd>${i + 1}</kbd>`);
+                c.style.setProperty('--c', p.color); c.style.animationDelay = `${i * 0.09}s`; c.onclick = () => { if (!this.choosing) return; removeEventListener('keydown', key, true); this.choosing = false; $('boon-screen').hidden = true; g.setPause('boons', false); takeBoon(g, b.id); this.toast(`${b.icon} ${b.name}`, '', boonText(b)); }; box.append(c);
+            });
+            const act = $('boon-actions'); act.innerHTML = ''; const r = button(`Ask again (${g.rerolls} left)`, () => { if (!g.rerolls) return; g.rerolls--; audio.play('wish'); draw(rollBoons(g)); }, 'menu-btn quiet'); r.disabled = !g.rerolls; act.append(r);
+        };
+        const key = (e: KeyboardEvent) => { const n = Number(e.code.replace('Digit', '')) - 1, c = $('boon-cards').children[n] as HTMLElement; if (c) { e.preventDefault(); e.stopImmediatePropagation(); c.click(); } };
+        addEventListener('keydown', key, true); draw(list);
+    }
+
+    // ── Fellowship ─────────────────────────────────────────────────────────
+    toggleParty() { if (this.isOpen('party-panel')) this.close('party-panel'); else { this.open('party-panel'); this.game.setPause('party', true); this.drawParty(); } }
+    private drawParty() {
+        const { game: g } = this, b = $('party-body'); b.innerHTML = ''; const h = g.hero;
+        if (!g.party.length) b.append(el('p', 'hint', 'You travel alone for now. Look for wanderers in the dark: a blue ? on the map.'));
+        for (const c of g.party) {
+            const st = STORIES[c.role], ch = chapterOf(c), done = chapterDone(c), card = el('div', 'friend'), pic = el('canvas'); pic.width = pic.height = 120; this.plates.delete(pic); this.portrait(pic, c);
+            const say = el('div', 'friend-body', `<div class="friend-top"><b>${esc(c.name)}</b><span class="hearts" title="Bond">${'♥'.repeat(c.bond)}<i>${'♥'.repeat(3 - c.bond)}</i></span></div><small>${esc(c.role)} · level ${c.level}${c === g.second ? ' · player two' : ''}</small>`);
+            if (ch) say.append(el('p', 'friend-line', `<b>${esc(ch.title)}.</b> ${esc(done ? 'There is something they want to tell you.' : ch.ask)}`), el('div', 'bar quest', `<i style="width:${Math.min(1, c.storyN / ch.target) * 100}%"></i><span>${ch.goal === 'relic' ? (done ? 'Found' : `Find the ${esc(ch.relic)}`) : `${c.storyN} / ${ch.target} ${{ kills: 'slain', floors: 'new floors', boss: 'guardian' }[ch.goal]}`}</span>`));
+            else if (st) say.append(el('p', 'friend-line', `<b>Sworn.</b> ${esc(st.chapters[2].done)}`), el('p', 'hint', POWERS[st.power]));
+            const row = el('div', 'row');
+            if (done) row.append(button('Hear them out', () => { const line = ch!.done; finishChapter(g, c); this.drawParty(); this.openLine(c, line); }, 'btn big'));
+            if (c !== g.player && c !== g.second) row.append(button(c.order === 'hold' ? 'Holding. Call back' : 'Hold here', () => { c.order = c.order === 'hold' ? 'follow' : 'hold'; c.holdAt = { x: c.x, y: c.y }; audio.play('ui'); this.drawParty(); }));
+            if (c !== g.player && c !== g.second && !c.downed) row.append(button('Take control', () => { this.close('party-panel'); g.controlCharacter(c); }));
+            say.append(row); card.append(pic, say); b.append(card);
+        }
+        const boons = Object.keys(h.boons).filter(k => boonById[k]); b.append(el('h4', '', 'Boons'));
+        if (!boons.length) b.append(el('p', 'hint', 'None yet. Every new floor offers one.')); else { const l = el('div', 'boon-list'); boons.forEach(k => { const x = boonById[k], d = el('div', '', `<span>${x.icon}</span><div><b>${esc(x.name)}${h.boons[k] > 1 ? ` ×${h.boons[k]}` : ''}</b><small>${esc(boonText(x))}</small></div>`); d.style.setProperty('--c', PATRONS[x.patron].color); l.append(d); }); b.append(l); }
+        const worn = Object.entries(g.player.setCount).filter(([k, n]) => n >= 2 && SETS[k]); if (worn.length) { b.append(el('h4', '', 'Sets you are wearing')); for (const [k, n] of worn) b.append(el('p', '', `<b>${esc(SETS[k].name)}</b> ${n}/${setNeed(k)}: ${bagText(SETS[k].two)}${n >= setNeed(k) ? `. ${esc(POWERS[SETS[k].full])}` : ''}`)); }
+        b.append(el('p', 'hint', `Seed: ${esc(g.seed)}. Anyone who starts a run with it walks the same halls.`));
+    }
+    private openLine(c: Player, line: string) { const p = el('p', 'speech story-line'); p.textContent = line; $('party-body').prepend(p); $('party-body').scrollTop = 0; c.say = ''; }
+
+    // ── Photo mode ─────────────────────────────────────────────────────────
+    savePhoto() {
+        this.game.renderer.draw(0);
+        this.game.canvas.toBlob(b => { if (!b) return; const a = el('a'); a.href = URL.createObjectURL(b); a.download = `dungeon-floor-${this.game.currentDepth}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }); audio.play('ui');
     }
     toggleMenu() {
         if (this.isOpen('game-menu')) { this.close('game-menu'); return; }
@@ -115,6 +176,7 @@ export class UI {
             const left = id ? (isMelee ? p.meleeCooldowns : p.cooldowns)[id] || 0 : 0, max = id ? (isMelee ? MELEE_ABILITY_DB[id] : SPELL_DB[id])?.cooldown || 1 : 1;
             setVar(s.cd, '--p', `${Math.round(Math.min(1, left / max) * 60) * 6}deg`); setText(s.num, left > 0.95 ? String(Math.ceil(left)) : ''); setClass(s.root, 'cooling', left > 0);
         });
+        const u = ultimateOf(p); setText($('ult-icon'), u.icon); setVar($('ult'), '--p', `${Math.floor(p.ult) * 3.6}deg`); setClass($('ult'), 'ready', p.ult >= 100); setText($('ult-key'), keyLabel(k.ultimate));
         this.belt.forEach(b => { const n = p.inventory.filter(it => it?.id === b.id).length; setText(b.root.querySelector<HTMLElement>('.num')!, String(n)); setClass(b.root, 'none', !n); });
     }
 
@@ -126,9 +188,10 @@ export class UI {
         setText($('hp-text'), `${Math.max(0, Math.ceil(p.hp))} / ${Math.round(p.maxHp)}`); setVar($('hp-bar'), 'width', `${(Math.max(0, p.hp) / p.maxHp * 100).toFixed(1)}%`); setVar($('xp-bar'), 'width', `${(p.xpProgress * 100).toFixed(1)}%`);
         setText($('stat-ac'), `🛡️ ${p.ac}`); setText($('gold-count'), `🪙 ${g.isSandbox ? '∞' : g.gold.toLocaleString()}`); setText($('stat-sp'), g.skillPoints ? `🌟 ${g.skillPoints} to spend` : '');
         setClass($('skills-toggle'), 'glow', g.skillPoints > 0 && !g.isSandbox); setClass($('hero-plate'), 'low', p.hp / p.maxHp < 0.3);
-        setText($('stat-depth'), `Floor ${g.currentDepth} · ${g.level.biomeAt(p.x, p.y).name}`);
+        setText($('stat-depth'), `Floor ${g.currentDepth} · ${g.trial ? g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
+        setClass($('party-toggle'), 'glow', g.party.some(chapterDone));
         this.portrait($('portrait'), p);
-        const st = EFFECTS.filter(([k]) => (p as any)[k] > 0); if (p.armorBuffs.length) st.push(['', '🪨', 'Extra armor']);
+        const st = EFFECTS.filter(([k]) => (p as any)[k] > 0); if (p.armorBuffs.length) st.push(['', '🪨', 'Extra armor']); if (p.ward) st.push(['', '🔆', 'Warded: the next hit does nothing']); for (const s of p.fullSets) st.push(['', '👘', `${SETS[s].name}: ${POWERS[SETS[s].full]}`]);
         setHtml($('status-row'), st.map(([, i, n]) => `<span title="${n}">${i}</span>`).join(''));
         this.updateParty(); this.updateQuest();
 
@@ -157,11 +220,11 @@ export class UI {
         if (key !== this.partyKey) {
             this.partyKey = key; box.innerHTML = '';
             others.forEach(c => {
-                const d = el('div', 'party-card', `<canvas width="80" height="80"></canvas><div><b>${esc(c.name)}</b><small>${esc(c.role || 'Hero')}</small><div class="bar hp"><i></i></div></div>`);
+                const d = el('div', 'party-card', `<canvas width="80" height="80"></canvas><div><b>${esc(c.name)}</b><small></small><div class="bar hp"><i></i></div></div>`);
                 d.title = `Click to take control of ${c.name}`; d.onclick = () => g.controlCharacter(c); box.append(d);
             });
         }
-        others.forEach((c, i) => { const d = box.children[i] as HTMLElement; if (!d) return; this.portrait(d.querySelector('canvas')!, c); setVar(d.querySelector<HTMLElement>('i')!, 'width', `${(c.hp / c.maxHp * 100).toFixed(0)}%`); setClass(d, 'downed', c.downed); });
+        others.forEach((c, i) => { const d = box.children[i] as HTMLElement; if (!d) return; this.portrait(d.querySelector('canvas')!, c); setVar(d.querySelector<HTMLElement>('i')!, 'width', `${(c.hp / c.maxHp * 100).toFixed(0)}%`); setClass(d, 'downed', c.downed); setText(d.querySelector<HTMLElement>('small')!, c === g.second ? '🎮 Player two' : c.order === 'hold' ? '✋ Holding' : `${c.bond ? `${'♥'.repeat(c.bond)} ` : ''}${c.role || 'Hero'}`); });
     }
     private updateQuest() {
         const q = this.game.quest; setHidden($('quest-tracker'), !q); if (!q) return;
@@ -188,8 +251,13 @@ export class UI {
         if ((EQUIP_TYPES as readonly string[]).includes(it.type)) return `${it.value} armor`;
         return '';
     }
+    /** What the item's set does, and how much of it you are wearing. */
+    private setHtml(it: Item) {
+        const k = (EQUIP_TYPES as readonly string[]).includes(it.type) ? setOf(it.name) : null; if (!k) return ''; const s = SETS[k], n = this.game.player.setCount[k] || 0, need = setNeed(k);
+        return `<div class="tt-set"><b>${esc(s.name)}</b> ${n}/${need}<span class="${n >= 2 ? 'on' : ''}">2: ${bagText(s.two)}</span><span class="${n >= need ? 'on' : ''}">${need}: ${esc(POWERS[s.full])}</span></div>`;
+    }
     private itemHtml(it: Item, note = '') {
-        const one = (i: Item, tag = '') => `<div class="tt-card">${tag ? `<em>${tag}</em>` : ''}<h4 class="r-${i.rarity}">${esc(i.name)}${i.temper ? ` +${i.temper}` : ''}</h4><p class="tt-type">${i.id === 'gold_pile' ? 'Gold' : TYPE_NAME[i.type] || ''}</p>${this.statLine(i) ? `<p class="tt-stat">${this.statLine(i)}</p>` : ''}${(i.affixes || []).map(a => `<p class="tt-affix">${esc(a.label)}</p>`).join('')}<p class="tt-desc">${esc(i.desc)}</p>`;
+        const one = (i: Item, tag = '') => `<div class="tt-card">${tag ? `<em>${tag}</em>` : ''}<h4 class="r-${i.rarity} ${i.legend ? 'legend' : ''}">${esc(i.name)}${i.temper ? ` +${i.temper}` : ''}</h4><p class="tt-type">${i.id === 'gold_pile' ? 'Gold' : TYPE_NAME[i.type] || ''}</p>${this.statLine(i) ? `<p class="tt-stat">${this.statLine(i)}</p>` : ''}${(i.affixes || []).map(a => `<p class="tt-affix">${esc(a.label)}</p>`).join('')}${i.legend ? `<p class="tt-legend">✨ ${esc(POWERS[LEGENDS[i.legend].power])}</p>` : ''}${this.setHtml(i)}<p class="tt-desc">${esc(i.desc)}</p>`;
         const slot = (EQUIP_TYPES as readonly string[]).includes(it.type) ? it.type as EquipSlot : null, cur = slot && this.game.player.equipment[slot];
         let diff = '';
         if (slot && cur !== it) { const d = it.value - (cur?.value || 0); diff = `<p class="tt-diff ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d > 0 ? `▲ ${d} better than` : d < 0 ? `▼ ${-d} worse than` : 'Same as'} ${cur ? 'equipped' : 'nothing'}</p>`; }
@@ -202,7 +270,7 @@ export class UI {
 
     // ── Inventory ──────────────────────────────────────────────────────────
     private cell(it: Item | null, cls = '', note?: string) {
-        const c = el('div', `item-slot ${cls} ${it ? `r-${it.rarity}` : 'empty'}`);
+        const c = el('div', `item-slot ${cls} ${it ? `r-${it.rarity}${it.legend ? ' legend' : ''}` : 'empty'}`);
         if (it) {
             c.append(icon(it.image, it.icon)); if (it.affixes?.length) c.append(el('u', '', '✦'.repeat(it.affixes.length)));
             c.onmouseenter = e => this.tip(this.itemHtml(it, note), e); c.onmouseleave = () => this.hideTooltip();
@@ -218,7 +286,7 @@ export class UI {
             c.onclick = () => { if (it && !p.unequip(t)) g.log('Inventory full!'); this.refresh(); }; eq.append(c);
         }
         const s = p.stats, rows: [string, string][] = [['Damage', String(Math.round(p.weaponDamage))], ['Armor', String(p.ac)], ['Blocked', `${Math.round(p.mitigation * 100)}%`], ['Critical', `${Math.round(p.critChance * 100)}%`]];
-        if (s.spell) rows.push(['Spell power', `+${s.spell}%`]); if (s.lifesteal) rows.push(['Lifesteal', `${s.lifesteal}%`]); if (s.speed) rows.push(['Speed', `+${s.speed}%`]); if (s.regen) rows.push(['Regen', `${s.regen}/s`]); if (s.thorns) rows.push(['Thorns', String(s.thorns)]); if (s.gold) rows.push(['Gold find', `+${s.gold}%`]);
+        if (s.spell) rows.push(['Spell power', `+${s.spell}%`]); if (s.lifesteal) rows.push(['Lifesteal', `${s.lifesteal}%`]); if (s.speed) rows.push(['Speed', `+${s.speed}%`]); if (s.regen) rows.push(['Regen', `${s.regen}/s`]); if (s.thorns) rows.push(['Thorns', String(s.thorns)]); if (s.gold) rows.push(['Gold find', `+${s.gold}%`]); if (s.damage) rows.push(['Bonus damage', `+${s.damage}%`]); if (s.cdr) rows.push(['Cooldowns', `-${Math.min(50, s.cdr)}%`]);
         $('hero-stats').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 
         const grid = $('inventory-grid'), sell = this.mode === 'shop'; grid.innerHTML = '';
@@ -244,7 +312,7 @@ export class UI {
         } else {
             act.append(button('Sort', () => { p.inventory = [...p.inventory.filter(Boolean).sort((a, b) => byType(a!, b!) || b!.value - a!.value), ...p.inventory.filter(x => !x)]; this.sel = -1; this.drawBag(); }));
             if (sell) act.append(button('Sell gear worse than equipped', () => {
-                let n = 0, total = 0; p.inventory.forEach((x, i) => { if (x && (EQUIP_TYPES as readonly string[]).includes(x.type) && !x.affixes?.length && x.value <= (p.equipment[x.type as EquipSlot]?.value || 0)) { total += this.sellPrice(x); this.sell(i, true); n++; } });
+                let n = 0, total = 0; p.inventory.forEach((x, i) => { if (x && (EQUIP_TYPES as readonly string[]).includes(x.type) && !x.affixes?.length && !x.legend && x.value <= (p.equipment[x.type as EquipSlot]?.value || 0)) { total += this.sellPrice(x); this.sell(i, true); n++; } });
                 g.log(n ? `Sold ${n} items for ${total} gold.` : 'Nothing worse than what you are wearing.'); audio.play(n ? 'coin' : 'deny'); this.refresh();
             }));
         }
@@ -285,7 +353,7 @@ export class UI {
         list.append(button('Back', () => this.openMerchant(e)));
     }
 
-    private price(it: Item, god = false) { return god || this.game.isSandbox ? 0 : (it as any).soldFor ?? Math.ceil(it.price * (1 + this.game.currentDepth * 0.05)); }
+    private price(it: Item, god = false) { return god || this.game.isSandbox ? 0 : (it as any).soldFor ?? Math.ceil(it.price * (1 + this.game.currentDepth * 0.05) * (this.game.allTwists.includes('gilded') ? 2 : 1)); }
     private sellPrice(it: Item) { return Math.max(1, Math.floor(it.price * 0.25)); }
     private filter = 'all'; private query = '';
     private openShop(e: Entity) {
@@ -409,13 +477,13 @@ export class UI {
     // ── The end ────────────────────────────────────────────────────────────
     private end(title: string, text: string, cls: string, actions: HTMLElement[]) {
         const { run: r, hero, currentDepth } = this.game; this.closeAll(); $('end-title').textContent = title; $('end-text').textContent = text; $('end-screen').className = cls;
-        $('end-stats').innerHTML = ([['Floor', currentDepth], ['Level', hero.level], ['Kills', r.kills], ['Guardians', r.bosses], ['Gold found', r.gold.toLocaleString()], ['Time', this.clock(r.time)]] as const).map(([k, v]) => `<div><b>${v}</b>${k}</div>`).join('');
+        $('end-stats').innerHTML = ([['Floor', currentDepth], ['Level', hero.level], ['Kills', r.kills], ['Guardians', r.bosses], ['Gold found', r.gold.toLocaleString()], ['Embers', `🔥 ${r.embers}`], ['Time', this.clock(r.time)]] as const).map(([k, v]) => `<div><b>${v}</b>${k}</div>`).join('');
         $('end-actions').replaceChildren(...actions); $('end-screen').hidden = false;
     }
     showDeath() {
-        const s = this.game.isSandbox ? null : loadSave(), a: HTMLElement[] = [];
+        const s = this.game.isSandbox || this.game.daily ? null : loadSave(), a: HTMLElement[] = [];
         if (s) a.push(button(`RETURN TO FLOOR ${s.currentDepth}`, () => reboot('load'), 'menu-btn primary'));
-        a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn'), button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a);
+        if (!this.game.daily) a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn')); a.push(button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a);
     }
     showVictory() {
         this.game.setPause('victory', true);

@@ -6,7 +6,9 @@ import type { Entity } from './entity';
 import { FieldEffect } from './FieldEffect';
 import type { Game } from './Game';
 import type { Player } from './Player';
-import { isoX, pick } from './iso';
+import { isoX, pick, TILE } from './iso';
+import { rules } from './rules';
+import { castUltimate } from './powers';
 import { weaponClass } from '../data/items';
 
 const to = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.atan2(b.y - a.y, b.x - a.x);
@@ -16,7 +18,9 @@ const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.h
 function chase(e: any, t: { x: number; y: number }, spd: number, dt: number, game: Game, viaPlayer: boolean) {
     const direct = game.level.lineOfSight(e.x, e.y, t.x, t.y);
     let a = to(e, t);
-    if (!direct && viaPlayer) { const f = game.level.flowDir(e.x, e.y); if (f !== null) a = f; }
+    // Nobody walks into a pool on purpose if there is a way around it.
+    const wet = direct && [40, 80].some(d => game.level.harmful(Math.floor((e.x + Math.cos(a) * d) / TILE), Math.floor((e.y + Math.sin(a) * d) / TILE)));
+    if ((!direct || wet) && viaPlayer) { const f = game.level.flowDir(e.x, e.y); if (f !== null) a = f; }
     step(e, a, spd, dt, game);
 }
 function step(e: any, a: number, spd: number, dt: number, game: Game) {
@@ -28,7 +32,7 @@ function step(e: any, a: number, spd: number, dt: number, game: Game) {
 
 /** Damage over time and countdowns shared by every monster. */
 function tickStatus(e: Entity, dt: number, game: Game) {
-    for (const k of ['burnTimer', 'slowTimer', 'fearTimer', 'weakenTimer', 'rootTimer', 'petrifiedTimer', 'blindTimer', 'cursedTimer', 'poisonTimer', 'midasTimer', 'frenzy', 'flash', 'attackCd', 'swing']) if (e[k] > 0) e[k] = Math.max(0, e[k] - dt);
+    for (const k of ['burnTimer', 'slowTimer', 'fearTimer', 'weakenTimer', 'rootTimer', 'petrifiedTimer', 'blindTimer', 'cursedTimer', 'poisonTimer', 'midasTimer', 'frenzy', 'flash', 'attackCd', 'swing', 'shockTimer', 'wetTimer']) if (e[k] > 0) e[k] = Math.max(0, e[k] - dt);
     e.dotTick = (e.dotTick ?? 0.5) - dt;
     if (e.dotTick <= 0) {
         e.dotTick = 0.5;
@@ -56,10 +60,11 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
         else { if (Math.random() < dt * 0.4) e.wander = Math.random() * Math.PI * 2; if (e.wander !== undefined && Math.sin(game.time + e.x) > 0.55 && e.boss === undefined) step(e, e.wander, 40, dt, game); return; }
     }
     if (e.boss !== undefined) { updateBoss(e, target, td, dt, game); return; }
+    if (e.enemyType === 'Treasure Imp') { flee(e, target, td, dt, game); return; }
 
     const def = ENEMY_DB[e.enemyType!] || ENEMY_DB['Skeleton'], el = e.elite ? ELITES[e.elite] : null;
-    const dmg = floorDmg(level.depth) * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1);
-    let spd = def.spd * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1);
+    const dmg = floorDmg(level.depth) * rules.dmg * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1);
+    let spd = def.spd * rules.speed * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1);
     if (e.rootTimer > 0) spd = 0;
     const sight = level.lineOfSight(e.x, e.y, target.x, target.y), a = to(e, target);
     const reach = 44 + game.radius(e) * 0.7;
@@ -100,6 +105,21 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
 
     e.abilityCd = (e.abilityCd ?? 2) - dt;
     if (e.abilityCd <= 0 && td < 430 && sight) useAbility(e, target, td, a, dmg, game);
+}
+
+/** The imp never fights. It runs, sheds gold, and leaves for good after a while. */
+function flee(e: Entity, t: any, td: number, dt: number, game: Game) {
+    e.escape = (e.escape ?? 16) - dt; e.abilityCd -= dt;
+    if (e.escape <= 0) { e.dead = true; game.fx.burst('implode', e.x, e.y, '#ff9a4a', 0.6, { r: 120 }); game.fx.spray(e.x, e.y, '#ffd75a', 20); game.log('The treasure imp slips through its portal, cackling.'); audio.play('portal'); return; }
+    if (e.escape < 3 && !e.opening) { e.opening = true; game.fx.text(e.x, e.y, 'It is opening a portal!', '#ffb36a', 16, 80); }
+    const spd = e.rootTimer > 0 ? 0 : 330 * (e.slowTimer > 0 ? 0.5 : 1);
+    if (td < 520) {
+        // Try the way out, then fan to the sides until something is open.
+        const away = to(t, e) + Math.sin(game.time * 2 + e.x) * 0.5; let a = away;
+        for (const o of [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8, 2.5]) if (!game.level.blocked(e.x + Math.cos(away + o) * 70, e.y + Math.sin(away + o) * 70, 16)) { a = away + o; break; }
+        step(e, a, spd, dt, game);
+    }
+    if (e.abilityCd <= 0) { e.abilityCd = 1.1; game.dropGold(e.x, e.y, 6 + game.currentDepth * 3); }
 }
 
 function slam(e: Entity, r: number, delay: number, color: string, game: Game, onHit: (f: any) => void) {
@@ -174,6 +194,10 @@ function useAbility(e: Entity, t: any, td: number, a: number, dmg: number, game:
             if (td < 110 && e.enemyType === 'Wraith') { game.damageFriend(t, e, dmg * 0.9); e.hp = Math.min(e.maxHp!, e.hp! + dmg * 2); fx.burst('drain', t.x, t.y, '#c98aff', 0.4, { angle: a + Math.PI, r: td }); game.log('Soul Drain!'); e.abilityCd = 4; }
             else { const s = level.freeSpot(t.x + (Math.random() - 0.5) * 240, t.y + (Math.random() - 0.5) * 240); fx.spray(e.x, e.y, '#cfe8ff', 10); e.x = s.x; e.y = s.y; fx.spray(e.x, e.y, '#cfe8ff', 10); e.abilityCd = 4 + Math.random() * 2; }
             break;
+        case 'Thornling': { const { x, y } = t; fx.warn({ x, y, r: 80, life: 0.75, color: '#8fe07a', fire: () => { if (e.dead) return; fx.burst('brambles', x, y, '#6fbf5a', 0.8); audio.play('break'); game.friends.forEach(f => { if (Math.hypot(f.x - x, f.y - y) < 80) game.damageFriend(f, e, dmg * 0.9, { effect: 'root' }); }); } }); e.abilityCd = 4.5; break; }
+        case 'Dream Moth': for (const o of [-0.3, 0, 0.3]) shoot('dust', dmg * 0.7, '#ffb3f0', 'petal', o ? undefined : 'fear', 330, o); audio.play('cast', 0.4); e.abilityCd = 3; break;
+        case 'Star Jelly': fx.burst('zap', e.x, e.y, '#bfeaff', 0.25, { angle: a, r: td }); game.damageFriend(t, e, dmg * 0.8, { effect: 'slow', projectile: true }); audio.play('lightning', 0.5); e.abilityCd = 3.4; break;
+        case 'Astral Sentinel': fx.warn({ x: t.x, y: t.y, r: 100, life: 0.9, color: '#9fb4ff', fire: ((x: number, y: number) => () => { if (e.dead) return; fx.burst('starfall', x, y, '#bfd0ff', 0.2); fx.burst('explosion', x, y, '#9fb4ff', 0.5, { r: 120 }); fx.kick(6); audio.play('star'); game.friends.forEach(f => { if (Math.hypot(f.x - x, f.y - y) < 100) game.damageFriend(f, e, dmg * 1.4, {}); }); })(t.x, t.y) }); e.abilityCd = 4; break;
         case 'Ghoul': case 'Mimic': e.frenzy = 3; e.abilityCd = 8; fx.text(e.x, e.y, 'FRENZY!', '#ff5a4a', 16, 80); break;
         default: e.abilityCd = 3;
     }
@@ -182,7 +206,8 @@ function useAbility(e: Entity, t: any, td: number, a: number, dmg: number, game:
 // ── Guardians ──────────────────────────────────────────────────────────────
 function updateBoss(e: Entity, t: any, td: number, dt: number, game: Game) {
     const b = BOSSES[e.boss!], { fx, level } = game, rage = e.hp! < e.maxHp! * 0.4;
-    const again = Math.floor((level.depth / 3 - 1) / 4), dmg = floorDmg(level.depth) * b.dmg * (1 + again * 0.3);
+    if (e.gaze > 0) { gaze(e, t, dt, game); return; }
+    const again = Math.floor((level.depth / 3 - 1) / 4), dmg = floorDmg(level.depth) * rules.dmg * b.dmg * (1 + again * 0.3);
     const a = to(e, t), reach = 50 + game.radius(e);
     if (rage && !e.raged) { e.raged = true; fx.kick(20); audio.play('roar'); fx.burst('shockwave', e.x, e.y, '#ff3b3b', 0.7, { r: 320 }); game.toast(`${b.name} is enraged!`); }
     if (e.charge > 0) {
@@ -219,8 +244,24 @@ function updateBoss(e: Entity, t: any, td: number, dt: number, game: Game) {
             if (level.isWall(x, y)) return;
             fx.warn({ x, y, r: 72, life: 0.8, color: b.color, fire: () => { fx.burst('explosion', x, y, b.color, 0.4, { r: 95 }); fx.spray(x, y, b.color, 10, 220); audio.play('boom', 0.5); game.friends.forEach(f => { if (Math.hypot(f.x - x, f.y - y) < 72) game.damageFriend(f, e, dmg, {}); }); } });
         }); break;
+        case 'breath': {
+            // A cone of starfire that sweeps across the room.
+            const from = a - 0.55, dir = Math.random() < 0.5 ? 1 : -1; e.rootTimer = 2.1; audio.play('roar', 0.6);
+            fx.warn({ x: e.x, y: e.y, r: 60, len: 480, angle: a, life: 0.7, color: b.color, fire: () => { for (let i = 0; i < (rage ? 34 : 24); i++) fx.after(i * 0.045, () => { if (!e.dead) { const q = dir > 0 ? from + i * 0.046 : a + 0.55 - i * 0.046; game.shoot(e.x, e.y, q + (Math.random() - 0.5) * 0.12, 'starfire', e, dmg * 0.5, i % 2 ? '#9fd0ff' : '#e0a8ff', 'pulse', 'burn', { speed: 520, life: 1.1 }); } }); audio.play('fire'); } });
+            break;
+        }
+        case 'gaze': e.gaze = rage ? 3 : 2.2; e.gazeA = a - 0.7; e.gazeHit = 0; audio.play('dark'); break;
         case 'blink': { const s = level.freeSpot(t.x + (Math.random() - 0.5) * 360, t.y + (Math.random() - 0.5) * 360, 24); fx.spray(e.x, e.y, b.color, 26); e.x = s.x; e.y = s.y; fx.spray(e.x, e.y, b.color, 26); audio.play('dash'); const back = to(e, t); for (const o of [-0.35, 0, 0.35]) orb(back + o, 400); e.abilityCd = 1.2; break; }
     }
+}
+
+/** A slow beam that follows you. Dodge through it, or keep a pillar in between. */
+function gaze(e: Entity, t: any, dt: number, game: Game) {
+    e.gaze -= dt; e.gazeHit -= dt; const want = to(e, t), d = Math.atan2(Math.sin(want - e.gazeA), Math.cos(want - e.gazeA)); e.gazeA += Math.sign(d) * Math.min(Math.abs(d), dt * 0.75);
+    let r = 0; while (r < 900 && !game.level.isWall(e.x + Math.cos(e.gazeA) * r, e.y + Math.sin(e.gazeA) * r)) r += 16; e.gazeR = r;
+    if (Math.random() < dt * 30) game.fx.spray(e.x + Math.cos(e.gazeA) * r, e.y + Math.sin(e.gazeA) * r, '#ff9ae6', 2, 160);
+    if (e.gazeHit > 0) return; e.gazeHit = 0.22;
+    for (const f of game.friends) { const dx = f.x - e.x, dy = f.y - e.y, along = dx * Math.cos(e.gazeA) + dy * Math.sin(e.gazeA), off = Math.abs(-dx * Math.sin(e.gazeA) + dy * Math.cos(e.gazeA)); if (along > 0 && along < r && off < 30) game.damageFriend(f, e, floorDmg(game.level.depth) * rules.dmg * 0.4, { color: '#ff9ae6' }); }
 }
 
 // ── Allies ─────────────────────────────────────────────────────────────────
@@ -229,7 +270,7 @@ export function updateSummon(e: Entity, dt: number, game: Game) {
     if (e.type === 'enchanted_ally') tickStatus(e, dt, game);
     if (e.dead) return;
     e.moving = false;
-    if (e.lifeTimer !== undefined && (e.lifeTimer -= dt) <= 0) { e.dead = true; game.fx.spray(e.x, e.y, '#a29bfe', 16); game.log(e.type === 'mirror_image' ? 'Mirror Image fades...' : `${e.enemyType} slips from your control.`); return; }
+    if (e.lifeTimer !== undefined && (e.lifeTimer -= dt) <= 0) { e.dead = true; game.fx.spray(e.x, e.y, '#a29bfe', 16); if (!e.shade) game.log(e.type === 'mirror_image' ? 'Mirror Image fades...' : e.thrall ? 'A risen skeleton falls back to dust.' : `${e.enemyType} slips from your control.`); return; }
     const def = ENEMY_DB[e.enemyType || ''], spd = e.type === 'mirror_image' ? 300 : (def?.spd || 170) * 1.15;
     const foe = nearestFoe(e, 560, game);
     e.attackCd = Math.max(0, (e.attackCd || 0) - dt); e.swing = Math.max(0, (e.swing || 0) - dt);
@@ -244,6 +285,7 @@ export function updateSummon(e: Entity, dt: number, game: Game) {
 }
 
 function nearestFoe(e: { x: number; y: number }, range: number, game: Game) {
+    const f0 = game.focus; if (f0 && !f0.dead && gap(e, f0) < range * 1.6 && game.level.lineOfSight(e.x, e.y, f0.x, f0.y)) return f0;
     let best: Entity | null = null, min = range;
     for (const f of game.foes) { if (f.disguised || !f.awake) continue; const d = gap(e, f); if (d < min && game.level.lineOfSight(e.x, e.y, f.x, f.y)) { min = d; best = f; } }
     return best;
@@ -264,9 +306,16 @@ export function updateCompanion(p: Player, dt: number, game: Game, index: number
     // Drink a potion before things get desperate.
     if (p.hp < p.maxHp * 0.3) { const i = p.inventory.findIndex(it => it?.id === 'health_potion'); if (i >= 0) { p.useItem(i, game); game.log(`${p.name} drinks a potion.`); } }
 
-    const leash = gap(p, game.player), foe = leash < 620 ? nearestFoe(p, 540, game) : null;
+    const hold = p.order === 'hold';
+    if (hold && gap(p, p.holdAt) > 700) p.order = 'follow';
+    const leash = gap(p, hold ? p.holdAt : game.player), foe = leash < (hold ? 260 : 620) ? nearestFoe(p, hold ? Math.max(300, reach) : 540, game) : null;
+    if (!foe && hold) { p.combo = 0; if (gap(p, p.holdAt) > 24) chase(p, p.holdAt, spd, dt, game, false); return; }
     if (!foe) { p.combo = 0; follow(p, spd, 85 + index * 34, dt, game); return; }
     const d = gap(p, foe) - game.radius(foe) * 0.6, a = to(p, foe);
+    // Out of danger zones first. They have been doing this for a while.
+    const zone = game.fx.telegraphs.find(w => w.angle === undefined && w.life < 0.7 && Math.hypot(w.x - p.x, w.y - p.y) < w.r + 14);
+    if (zone) { step(p, to(zone, p), spd * 1.1, dt, game); return; }
+    if (p.ult >= 100 && (foe.boss !== undefined || game.foes.filter(f => f.awake && gap(p, f) < 420).length > 3)) castUltimate(game, p, foe);
     if (d > reach) chase(p, foe, spd, dt, game, false);
     else if (ranged && d < 150) step(p, a + Math.PI, spd * 0.8, dt, game);
     p.face = isoX(Math.cos(a), Math.sin(a)) >= 0 ? 1 : -1;

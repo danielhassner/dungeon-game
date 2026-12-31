@@ -1,3 +1,4 @@
+import { rnd } from './rng';
 /** World units per tile. */
 export const TILE = 64;
 export const COS = Math.SQRT1_2;
@@ -14,8 +15,8 @@ export const unIso = (sx: number, sy: number) => {
 };
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-export const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
-export const pick = <T>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
+export const rand = (lo: number, hi: number) => lo + rnd() * (hi - lo);
+export const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rnd() * arr.length)];
 export const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 /** Smallest absolute difference between two angles. */
 export const angleDiff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));

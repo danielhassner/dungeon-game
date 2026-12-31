@@ -1,8 +1,10 @@
-import { BIOME_DB, ELITES, ENEMY_DB, floorHp, isBossDepth, bossFor } from '../data/world';
+import { BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, HAZARD, HAZARD_OF, isBossDepth, bossFor, bossIndex, SECRET_BOSS } from '../data/world';
 import { ITEM_POOL, byType, getRandomLoot, getRandomSpellbook, goldPile } from '../data/items';
 import { STARTER_GEAR } from '../data/companions';
 import type { Entity } from './entity';
 import { TILE, clamp, pick, rand } from './iso';
+import { rnd, shuffle } from './rng';
+import { rules } from './rules';
 
 export const FLOOR = 0, WALL = 1, DOOR = 2, OPEN_DOOR = 3;
 
@@ -17,6 +19,12 @@ export interface LevelOptions {
 export class Level {
     width: number; height: number; depth: number;
     tiles: number[][]; fog: number[][]; biomeMap: string[][];
+    /** One HAZARD number per tile. */
+    hazard: Uint8Array;
+    /** A twist that only applies to this floor. */
+    omen: string | null = null;
+    /** Rift arenas are not part of the stairs, and are never saved. */
+    trial = false;
     /** Smoothed visibility 0..1 used for fading tiles in and out. */
     vis: Float32Array;
     entities: Entity[] = [];
@@ -36,7 +44,7 @@ export class Level {
         this.tiles = Array.from({ length: size }, () => Array(size).fill(WALL));
         this.fog = Array.from({ length: size }, () => Array(size).fill(0));
         this.biomeMap = Array.from({ length: size }, () => Array(size).fill('crypt'));
-        this.vis = new Float32Array(size * size);
+        this.vis = new Float32Array(size * size); this.hazard = new Uint8Array(size * size);
         this.flow = new Int16Array(size * size).fill(-1);
         if (!empty) this.generate(opts);
     }
@@ -46,6 +54,9 @@ export class Level {
     tileAt(x: number, y: number) { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return this.inBounds(tx, ty) ? this.tiles[ty][tx] : WALL; }
     fogAt(x: number, y: number) { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return this.inBounds(tx, ty) ? this.fog[ty][tx] : 0; }
     biomeAt(x: number, y: number) { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return BIOME_DB[this.inBounds(tx, ty) ? this.biomeMap[ty][tx] : 'crypt']; }
+    hazardAt(x: number, y: number) { const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); return this.inBounds(tx, ty) ? this.hazard[ty * this.width + tx] : 0; }
+    /** Ground that hurts. Ice is only awkward. */
+    harmful(tx: number, ty: number) { const h = this.inBounds(tx, ty) ? this.hazard[ty * this.width + tx] : 0; return h !== 0 && h !== HAZARD.ice; }
     solid(tx: number, ty: number) { return !this.inBounds(tx, ty) || this.tiles[ty][tx] === WALL || this.tiles[ty][tx] === DOOR; }
     isWall(x: number, y: number) { return this.solid(Math.floor(x / TILE), Math.floor(y / TILE)); }
     blocked(x: number, y: number, r: number) { return this.isWall(x - r, y - r) || this.isWall(x + r, y - r) || this.isWall(x - r, y + r) || this.isWall(x + r, y + r); }
@@ -88,14 +99,15 @@ export class Level {
     }
 
     // ── Per-frame helpers ──────────────────────────────────────────────────
-    updateFog(px: number, py: number, viewDist = 11) {
-        const key = Math.floor(px / 16) * 100000 + Math.floor(py / 16) + viewDist * 1e10;
+    /** Works out what you can see. `also` is a second pair of eyes, for player two. */
+    updateFog(px: number, py: number, viewDist = 11, also?: { x: number; y: number }) {
+        const spot = (x: number, y: number) => Math.floor(x / 16) * 1000 + Math.floor(y / 16), key = spot(px, py) + viewDist * 1e7 + (also ? spot(also.x, also.y) * 1e9 : 0);
         if (key === this.fogKey) return;
         this.fogKey = key;
         for (const row of this.fog) for (let x = 0; x < row.length; x++) if (row[x] === 2) row[x] = 1;
-        for (let i = 0; i < 200; i++) {
+        for (let i = 0; i < (also ? 400 : 200); i++) {
             const a = (i / 200) * Math.PI * 2, c = Math.cos(a) * 24, s = Math.sin(a) * 24;
-            let x = px, y = py;
+            let x = i < 200 ? px : also!.x, y = i < 200 ? py : also!.y;
             for (let d = 0; d < viewDist * TILE; d += 24) {
                 const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
                 if (!this.inBounds(tx, ty)) break;
@@ -113,11 +125,11 @@ export class Level {
         const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE), key = ty * this.width + tx;
         if (key === this.flowKey || !this.inBounds(tx, ty)) return;
         this.flowKey = key;
-        this.flood(tx, ty, this.flow);
+        this.flood(tx, ty, this.flow, false, true);
     }
     invalidate() { this.flowKey = -1; this.fogKey = -1; }
     /** Breadth-first walking distance from a tile. -1 means unreachable. */
-    flood(tx: number, ty: number, out: Int16Array = new Int16Array(this.width * this.height), doors = false) {
+    flood(tx: number, ty: number, out: Int16Array = new Int16Array(this.width * this.height), doors = false, dry = false) {
         out.fill(-1);
         const w = this.width, q = [ty * w + tx];
         out[q[0]] = 0;
@@ -127,6 +139,7 @@ export class Level {
                 const nx = x + dx, ny = y + dy, n = ny * w + nx;
                 if (!this.inBounds(nx, ny) || out[n] !== -1) continue;
                 if (doors ? this.tiles[ny][nx] === WALL : this.solid(nx, ny)) continue;
+                if (dry && this.harmful(nx, ny)) continue;
                 out[n] = out[c] + 1; q.push(n);
             }
         }
@@ -157,18 +170,18 @@ export class Level {
         const want = 9 + Math.min(d, 7);
         for (let tries = 0; tries < 400 && this.rooms.length < want; tries++) {
             const arena = boss && this.rooms.length === 0;
-            const w = arena ? 13 : 5 + Math.floor(Math.random() * 6), h = arena ? 13 : 5 + Math.floor(Math.random() * 6);
-            const x = 2 + Math.floor(Math.random() * (W - w - 4)), y = 2 + Math.floor(Math.random() * (H - h - 4));
+            const w = arena ? 13 : 5 + Math.floor(rnd() * 6), h = arena ? 13 : 5 + Math.floor(rnd() * 6);
+            const x = 2 + Math.floor(rnd() * (W - w - 4)), y = 2 + Math.floor(rnd() * (H - h - 4));
             if (this.rooms.some(r => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y)) continue;
             this.rooms.push({ x, y, w, h, cx: Math.floor(x + w / 2), cy: Math.floor(y + h / 2) });
-            const cave = !arena && Math.random() < 0.45;
+            const cave = !arena && rnd() < 0.45;
             for (let ty = y; ty < y + h; ty++) for (let tx = x; tx < x + w; tx++) {
                 const nx = (tx + 0.5 - x) / w * 2 - 1, ny = (ty + 0.5 - y) / h * 2 - 1;
-                if (cave && nx * nx + ny * ny > 0.95 + Math.random() * 0.4) continue;
+                if (cave && nx * nx + ny * ny > 0.95 + rnd() * 0.4) continue;
                 if (arena && nx * nx + ny * ny > 1.25) continue;
                 this.carve(tx, ty);
             }
-            if (!arena && !cave && w >= 7 && h >= 7 && Math.random() < 0.7) // Pillars
+            if (!arena && !cave && w >= 7 && h >= 7 && rnd() < 0.7) // Pillars
                 for (const [px, py] of [[x + 1, y + 1], [x + w - 2, y + 1], [x + 1, y + h - 2], [x + w - 2, y + h - 2]]) this.tiles[py][px] = WALL;
         }
 
@@ -196,18 +209,19 @@ export class Level {
         if (d > 1) this.entities.push({ x: this.spawnX, y: this.spawnY, type: 'stairs-up', dead: false });
         this.entities.push({ x: (exit.cx + 0.5) * TILE, y: (exit.cy + 0.5) * TILE, type: 'stairs-down', dead: false });
 
-        if (d > 1 && Math.random() < 0.6) this.placeVault();
+        if (d > 1 && rnd() < 0.6) this.placeVault();
         if (boss) this.placeBoss(exit);
         this.populate(start, exit, opts, boss);
+        this.placeHazards();
         this.placeTorches();
     }
 
     private generateBiomes(bossBiome: string | null) {
-        const keys = Object.keys(BIOME_DB), centers = Array.from({ length: 3 + Math.floor(Math.random() * 3) }, () => ({
-            x: Math.random() * this.width, y: Math.random() * this.height, b: bossBiome && Math.random() < 0.7 ? bossBiome : pick(keys)
+        const keys = Object.keys(BIOME_DB), centers = Array.from({ length: 3 + Math.floor(rnd() * 3) }, () => ({
+            x: rnd() * this.width, y: rnd() * this.height, b: bossBiome && rnd() < 0.7 ? bossBiome : pick(keys)
         }));
         // Wavy borders instead of per-tile noise, so regions stay in one piece.
-        const p = Math.random() * 9;
+        const p = rnd() * 9;
         for (let y = 0; y < this.height; y++) for (let x = 0; x < this.width; x++) {
             const wx = x + Math.sin(y * 0.45 + p) * 2.2, wy = y + Math.cos(x * 0.4 + p) * 2.2;
             this.biomeMap[y][x] = centers.reduce((m, c) => Math.hypot(wx - c.x, wy - c.y) < Math.hypot(wx - m.x, wy - m.y) ? c : m).b;
@@ -217,17 +231,51 @@ export class Level {
     private corridor(a: Room, b: Room) {
         if (a === b) return;
         let x = a.cx, y = a.cy;
-        const wide = Math.random() < 0.75, xFirst = Math.random() < 0.5;
+        const wide = rnd() < 0.75, xFirst = rnd() < 0.5;
         const dig = () => { this.carve(x, y); if (wide) { this.carve(x + 1, y); this.carve(x, y + 1); this.carve(x + 1, y + 1); } };
         const goX = () => { while (x !== b.cx) { x += Math.sign(b.cx - x); dig(); } };
         const goY = () => { while (y !== b.cy) { y += Math.sign(b.cy - y); dig(); } };
         if (xFirst) { goX(); goY(); } else { goY(); goX(); }
     }
 
+    /** Pools of lava, ice, poison and open sky. They never cut anything off: every pool is taken back if it would. */
+    private placeHazards() {
+        const w = this.width, busy = new Set(this.entities.map(e => Math.floor(e.y / TILE) * w + Math.floor(e.x / TILE))), sx = Math.floor(this.spawnX / TILE), sy = Math.floor(this.spawnY / TILE);
+        const count = (f: Int16Array) => f.reduce((n, v) => n + (v >= 0 ? 1 : 0), 0);
+        for (const r of this.rooms) {
+            const kind = HAZARD_OF[BIOME_DB[this.biomeMap[r.cy][r.cx]].decor]; if (!kind || rnd() < 0.25) continue;
+            const pools = 1 + Math.floor(rnd() * 2);
+            for (let p = 0; p < pools; p++) {
+                const want = kind === HAZARD.ice ? 7 + Math.floor(rnd() * 12) : 3 + Math.floor(rnd() * 6), pool: number[] = [], q = [(r.y + Math.floor(rnd() * r.h)) * w + r.x + Math.floor(rnd() * r.w)];
+                while (q.length && pool.length < want) {
+                    const c = q.splice(Math.floor(rnd() * q.length), 1)[0], x = c % w, y = (c / w) | 0;
+                    if (this.tiles[y]?.[x] !== FLOOR || this.hazard[c] || busy.has(c) || Math.abs(x - sx) + Math.abs(y - sy) < 4) continue;
+                    pool.push(c); q.push(c + 1, c - 1, c + w, c - w);
+                }
+                if (pool.length < 3) continue;
+                const before = count(this.flood(sx, sy, undefined, true, true));
+                pool.forEach(c => this.hazard[c] = kind);
+                if (kind !== HAZARD.ice && count(this.flood(sx, sy, undefined, true, true)) < before - pool.length) pool.forEach(c => this.hazard[c] = 0);
+            }
+        }
+    }
+
+    /** A round arena floating in the sky, for rift trials. */
+    static arena(depth: number, biome: string) {
+        const l = new Level(depth, {}, true, 28), c = 14; l.trial = true;
+        for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) { l.biomeMap[y][x] = biome; const d = Math.hypot(x - c + 0.5, y - c + 0.5); if (d < 8.6 && !(Math.abs(Math.abs(x - c + 0.5) - 4) < 0.6 && Math.abs(Math.abs(y - c + 0.5) - 4) < 0.6)) l.tiles[y][x] = FLOOR; }
+        l.spawnX = l.spawnY = c * TILE; l.rooms = [{ x: 6, y: 6, w: 16, h: 16, cx: c, cy: c }];
+        return l;
+    }
+    spawnSecretBoss() {
+        const b = BOSSES[SECRET_BOSS], hp = Math.round(floorHp(this.depth) * b.hp * 2 * rules.hp); this.bossAlive = true;
+        this.entities.push({ x: this.spawnX, y: this.spawnY - 4 * TILE, type: 'enemy', enemyType: b.name, boss: SECRET_BOSS, hp, maxHp: hp, dead: false, baseColor: b.color, size: b.size, abilityCd: 2.5, attackCd: 1 });
+    }
+
     /** A sealed 3x3 treasure room dug out of solid rock, with one locked door. */
     private placeVault() {
         for (let t = 0; t < 400; t++) {
-            const vx = 4 + Math.floor(Math.random() * (this.width - 8)), vy = 4 + Math.floor(Math.random() * (this.height - 9));
+            const vx = 4 + Math.floor(rnd() * (this.width - 8)), vy = 4 + Math.floor(rnd() * (this.height - 9));
             let solid = true;
             for (let y = vy - 2; y <= vy + 3 && solid; y++) for (let x = vx - 2; x <= vx + 2; x++) if (this.tiles[y][x] !== WALL) { solid = false; break; }
             if (!solid) continue;
@@ -258,22 +306,22 @@ export class Level {
 
     makeEnemy(x: number, y: number, eType: string, elite?: string): Entity {
         const def = ENEMY_DB[eType] || ENEMY_DB['Skeleton'], el = elite ? ELITES[elite] : null;
-        const hp = Math.round(floorHp(this.depth) * def.hp * (el?.hp || 1));
-        return { x, y, type: 'enemy', enemyType: eType, hp, maxHp: hp, dead: false, baseColor: def.color, size: def.size * (el ? 1.18 : 1), elite, abilityCd: rand(1.5, 4), attackCd: rand(0, 1), disguised: eType === 'Mimic' && !elite };
+        const hp = Math.round(floorHp(this.depth) * def.hp * (el?.hp || 1) * rules.hp);
+        return { x, y, type: 'enemy', enemyType: eType, hp, maxHp: hp, dead: false, baseColor: def.color, size: def.size * (el ? 1.18 : 1) * rules.size, elite, abilityCd: rand(1.5, 4), attackCd: rand(0, 1), disguised: eType === 'Mimic' && !elite };
     }
 
     private placeBoss(room: Room) {
-        const b = bossFor(this.depth), index = this.depth / 3 - 1, again = Math.floor(index / 4);
-        const hp = Math.round(floorHp(this.depth) * b.hp * 2.2 * (1 + again * 0.5));
+        const b = bossFor(this.depth), again = Math.floor((this.depth / 3 - 1) / 4);
+        const hp = Math.round(floorHp(this.depth) * b.hp * 2.6 * (1 + again * 0.5) * rules.hp);
         this.bossAlive = true;
-        this.entities.push({ x: (room.cx + 0.5) * TILE, y: (room.cy - 1.5) * TILE, type: 'enemy', enemyType: b.name, boss: index % 4, hp, maxHp: hp, dead: false, baseColor: b.color, size: b.size, abilityCd: 2.5, attackCd: 1, homeX: (room.cx + 0.5) * TILE, homeY: (room.cy + 0.5) * TILE });
+        this.entities.push({ x: (room.cx + 0.5) * TILE, y: (room.cy - 1.5) * TILE, type: 'enemy', enemyType: b.name, boss: bossIndex(this.depth), hp, maxHp: hp, dead: false, baseColor: b.color, size: b.size, abilityCd: 2.5, attackCd: 1, homeX: (room.cx + 0.5) * TILE, homeY: (room.cy + 0.5) * TILE });
     }
 
     private populate(start: Room, exit: Room, opts: LevelOptions, boss: boolean) {
         const d = this.depth, reach = this.flood(start.cx, start.cy), taken = new Set<number>();
         const spot = (r: Room, edge = false) => {
             for (let t = 0; t < 60; t++) {
-                const x = r.x + Math.floor(Math.random() * r.w), y = r.y + Math.floor(Math.random() * r.h), k = y * this.width + x;
+                const x = r.x + Math.floor(rnd() * r.w), y = r.y + Math.floor(rnd() * r.h), k = y * this.width + x;
                 if (this.tiles[y][x] !== FLOOR || taken.has(k) || reach[k] < 0) continue;
                 if (Math.abs(x - start.cx) + Math.abs(y - start.cy) < 2 || Math.abs(x - exit.cx) + Math.abs(y - exit.cy) < 2) continue;
                 if (edge && !this.solid(x - 1, y) && !this.solid(x + 1, y) && !this.solid(x, y - 1) && !this.solid(x, y + 1)) continue;
@@ -283,20 +331,20 @@ export class Level {
             return null;
         };
         const others = this.rooms.filter(r => r !== start && !(boss && r === exit));
-        const shuffled = [...others].sort(() => Math.random() - 0.5);
+        const shuffled = shuffle(others);
 
         // Merchant, rescued wanderer, shrine and fountain each get their own room where possible.
         const shop = shuffled[0] || start, ms = spot(shop) || { tx: start.cx + 1, ty: start.cy };
         this.spawnMerchant(ms.tx, ms.ty, opts.sandbox);
-        if (d > 1 && opts.companion && Math.random() < 0.75) {
+        if (d > 1 && opts.companion && rnd() < 0.75) {
             const c = opts.companion(), s = c && spot(shuffled[1] || shop);
             if (c && s) this.entities.push({ ...c, x: s.x, y: s.y });
         }
-        if (Math.random() < 0.65) { const s = spot(shuffled[2] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'shrine', dead: false }); }
-        if (boss || Math.random() < 0.45) { const s = spot(boss ? start : shuffled[3] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'fountain', dead: false }); }
+        if (rnd() < 0.65) { const s = spot(shuffled[2] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'shrine', dead: false }); }
+        if (boss || rnd() < 0.45) { const s = spot(boss ? start : shuffled[3] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'fountain', dead: false }); }
 
         // Monsters come in packs that suit the local biome.
-        const budget = Math.min(9 + d * 2, 34);
+        const budget = Math.round(Math.min(9 + d * 2, 34) * rules.count);
         let count = 0;
         for (let i = 0; count < budget && i < 60; i++) {
             const r = shuffled[i % shuffled.length];
@@ -305,26 +353,30 @@ export class Level {
             if (d > 3) pool.push('Ogre');
             if (d > 5) pool.push('Wraith');
             if (d > 8) pool.push('Lich', 'Ghoul');
-            const lead = pick(pool), swarm = lead === 'Plague Rat' ? 2 : 0, n = 1 + swarm + Math.floor(Math.random() * (2 + Math.min(2, d / 4)));
+            const lead = pick(pool), swarm = lead === 'Plague Rat' ? 2 : 0, n = 1 + swarm + Math.floor(rnd() * (2 + Math.min(2, d / 4)));
             for (let k = 0; k < n && count < budget; k++) {
                 const s = spot(r); if (!s) break;
-                const elite = Math.random() < clamp(0.03 + d * 0.012, 0, 0.18) ? pick(Object.keys(ELITES)) : undefined;
-                this.entities.push(this.makeEnemy(s.x, s.y, k === 0 || Math.random() < 0.6 ? lead : pick(pool), elite));
+                const elite = rnd() < clamp((0.03 + d * 0.012) * rules.elites, 0, 0.7) ? pick(Object.keys(ELITES)) : undefined;
+                this.entities.push(this.makeEnemy(s.x, s.y, k === 0 || rnd() < 0.6 ? lead : pick(pool), elite));
                 count++;
             }
         }
+        // Rarer sights: a sleeping treasure imp, a wishing well, a tear in the world.
+        if (d > 1 && rnd() < 0.22) { const s = spot(pick(others.length ? others : [start])); if (s) this.entities.push(this.makeEnemy(s.x, s.y, 'Treasure Imp')); }
+        if (rnd() < 0.3) { const s = spot(shuffled[4] || shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'well', dead: false, uses: 3 }); }
+        if (d > 1 && rnd() < 0.38) { const s = spot(shuffled[5] || pick(others.length ? others : [start])); if (s) this.entities.push({ x: s.x, y: s.y, type: 'rift', secret: d >= 5 && rnd() < 0.34, dead: false }); }
         // The vault key is always on this floor, in the hands of something that will fight for it.
         if (this.hasVault) {
-            const foes = this.entities.filter(e => e.type === 'enemy' && !e.boss && e.boss !== 0 && !e.disguised);
+            const foes = this.entities.filter(e => e.type === 'enemy' && e.boss === undefined && !e.disguised && e.enemyType !== 'Treasure Imp');
             if (foes.length) pick(foes).carriesKey = true;
             else { const s = spot(shop); if (s) this.entities.push({ x: s.x, y: s.y, type: 'item_drop', item: { ...ITEM_POOL['vault_key'] }, dead: false }); }
         }
 
-        for (let i = 0; i < 4 + Math.min(3, Math.floor(d / 3)); i++) { const s = spot(pick(others.length ? others : [start]), true); if (s) this.entities.push({ x: s.x, y: s.y, type: 'chest', inventory: [goldPile(Math.round((25 + Math.random() * 45) * (1 + d * 0.3))), ...getRandomLoot(d, 500 + d * 60)], dead: false }); }
-        for (let i = 0; i < 14 + d; i++) { const s = spot(pick(this.rooms), true); if (s) this.entities.push({ x: s.x, y: s.y, type: 'barrel', hp: 1, maxHp: 1, dead: false, explosive: Math.random() < 0.2 }); }
+        for (let i = 0; i < 4 + Math.min(3, Math.floor(d / 3)); i++) { const s = spot(pick(others.length ? others : [start]), true); if (s) this.entities.push({ x: s.x, y: s.y, type: 'chest', inventory: [goldPile(Math.round((25 + rnd() * 45) * (1 + d * 0.3))), ...getRandomLoot(d, 500 + d * 60)], dead: false }); }
+        for (let i = 0; i < 14 + d; i++) { const s = spot(pick(this.rooms), true); if (s) this.entities.push({ x: s.x, y: s.y, type: 'barrel', hp: 1, maxHp: 1, dead: false, explosive: rnd() < 0.2 }); }
         for (let i = 0; i < Math.min(2 + d, 10); i++) {
             const r = pick(others.length ? others : [start]), s = r !== shop && spot(r);
-            if (s) this.entities.push({ x: s.x, y: s.y, type: 'spikes', dead: false, phase: Math.random() * 3 });
+            if (s) this.entities.push({ x: s.x, y: s.y, type: 'spikes', dead: false, phase: rnd() * 3 });
         }
     }
 
@@ -332,15 +384,15 @@ export class Level {
         for (let y = 1; y < this.height - 1; y++) for (let x = 1; x < this.width - 1; x++) {
             if (this.tiles[y][x] !== WALL) continue;
             const l = this.tiles[y + 1][x] === FLOOR, r = this.tiles[y][x + 1] === FLOOR;
-            if ((!l && !r) || Math.random() > 0.22) continue;
+            if ((!l && !r) || rnd() > 0.22) continue;
             if (this.torches.some(t => Math.abs(t.x - x) + Math.abs(t.y - y) < 5)) continue;
-            this.torches.push({ x, y, face: l ? 'l' : 'r', seed: Math.random() * 9 });
+            this.torches.push({ x, y, face: l ? 'l' : 'r', seed: rnd() * 9 });
         }
     }
 
     spawnMerchant(rx: number, ry: number, sandbox = false) {
         const stock = getRandomLoot(this.depth + 1, 1200 + this.depth * 150, 8, sandbox);
-        if (Math.random() < 0.7) stock.push(getRandomSpellbook(sandbox));
+        if (rnd() < 0.7) stock.push(getRandomSpellbook(sandbox));
         stock.push({ ...ITEM_POOL['health_potion'] }, { ...ITEM_POOL['health_potion'] }, { ...ITEM_POOL['mana_potion'] });
         this.entities.push({ x: (rx + 0.5) * TILE, y: (ry + 0.5) * TILE, type: 'npc', name: 'Merchant', inventory: stock.sort(byType), dead: false });
     }
@@ -357,6 +409,7 @@ export class Level {
         return {
             depth: this.depth, size: this.width, tiles: rows(this.tiles), fog: rows(this.fog).replace(/2/g, '1'),
             biomes: this.biomeMap.map(r => r.map(b => biomes.indexOf(b).toString(36)).join('')).join(''),
+            hazard: this.hazard.join(''), omen: this.omen,
             entities: this.entities.filter(e => !e.dead && e.type !== 'mirror_image').map(e => e.god ? { ...e, inventory: [] } : Object.fromEntries(Object.entries(e).filter(([, v]) => typeof v !== 'object' || v === null || Array.isArray(v) || v.id || v.weapon !== undefined))),
             torches: this.torches, pins: this.pins, spawn: [this.spawnX, this.spawnY], hasVault: this.hasVault, bossAlive: this.bossAlive
         };
@@ -367,6 +420,8 @@ export class Level {
             const i = y * n + x;
             l.tiles[y][x] = +s.tiles[i]; l.fog[y][x] = +s.fog[i]; l.biomeMap[y][x] = biomes[parseInt(s.biomes[i], 36)] || 'crypt';
         }
+        if (s.hazard) for (let i = 0; i < n * n; i++) l.hazard[i] = +s.hazard[i];
+        l.omen = s.omen || null;
         l.entities = s.entities.map((e: any) => e.god ? { ...e, inventory: Level.godStock() } : e);
         l.torches = s.torches; l.pins = s.pins || []; [l.spawnX, l.spawnY] = s.spawn; l.hasVault = s.hasVault; l.bossAlive = s.bossAlive;
         return l;

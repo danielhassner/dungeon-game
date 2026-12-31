@@ -1,6 +1,6 @@
 export class InputHandler {
     keys = new Set<string>();
-    mouse = { x: 0, y: 0, left: false, right: false, clicked: false, rClicked: false };
+    mouse = { x: 0, y: 0, left: false, right: false, clicked: false, rClicked: false, moved: false };
     mousePosWorld = { x: 0, y: 0 };
     /** Walking direction from the touch stick, in world space. */
     stick: { x: number; y: number } | null = null;
@@ -9,7 +9,7 @@ export class InputHandler {
         window.addEventListener('keyup', e => this.keys.delete(e.code));
         // Without this, keys stay "held" forever after alt-tabbing away.
         window.addEventListener('blur', () => this.release());
-        window.addEventListener('mousemove', e => { const r = canvas.getBoundingClientRect(); this.mouse.x = e.clientX - r.left; this.mouse.y = e.clientY - r.top; });
+        window.addEventListener('mousemove', e => { this.mouse.moved = true; const r = canvas.getBoundingClientRect(); this.mouse.x = e.clientX - r.left; this.mouse.y = e.clientY - r.top; });
         canvas.addEventListener('mousedown', e => {
             if (e.button === 0) { this.mouse.left = true; this.mouse.clicked = true; }
             if (e.button === 2) { this.mouse.right = true; this.mouse.rClicked = true; }

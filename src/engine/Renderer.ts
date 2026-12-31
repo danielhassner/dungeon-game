@@ -1,15 +1,17 @@
 import { weaponClass, MATERIAL_TIERS } from '../data/items';
-import { BIOME_DB, BOSSES, ELITES, ENEMY_DB } from '../data/world';
+import { BIOME_DB, BOSSES, ELITES, ENEMY_DB, HAZARD } from '../data/world';
 import { alpha, drawGlow, shade } from '../render/color';
+import { drawFamiliar, drawHazard, drawMotes, drawPhoenix, drawProp, drawRelic, drawRift, drawSky, drawWell, propAt, rootSprite, type Prop } from '../render/fantasy';
 import { drawBarrel, drawChest, drawCorpse, drawFountain, drawHero, drawMerchant, drawMonster, drawShrine, type HeroLook, type Pose } from '../render/sprites';
 import { FLOOR_VARIANTS, TILE_H, TILE_W, tileSet, WALL_VARIANTS } from '../render/tiles';
 import type { Entity } from './entity';
 import type { Game } from './Game';
 import { clamp, COS, isoX, isoY, lerp, SQUASH, TILE, tileHash, WALL_H } from './iso';
-import { DOOR, OPEN_DOOR } from './Level';
+import { DOOR, OPEN_DOOR, type Level } from './Level';
 import { Player } from './Player';
 import type { Projectile } from './Projectile';
 import { keyLabel } from './binds';
+import { loadSettings } from './save';
 
 const RARITY: Record<string, string> = { iron: '#9a9a9a', steel: '#d5dde6', mithril: '#5bc5db', dragon: '#ff5252' };
 const ARMOR_TINT: Record<string, string> = { iron: '#77706a', steel: '#8f98a6', mithril: '#5c9fb0', dragon: '#8c3f46' };
@@ -21,7 +23,7 @@ const image = (src: string) => { let i = images.get(src); if (!i) { i = new Imag
 
 export function heroLook(p: Player): HeroLook {
     const w = p.equipment.weapon, mat = w ? Object.keys(MATERIAL_TIERS).find(m => w.name.startsWith(m)) : null;
-    return { role: p.role, armor: p.equipment.chestplate ? ARMOR_TINT[p.equipment.chestplate.rarity] : '#7b6248', weapon: weaponClass(w).kind, weaponColor: mat ? WEAPON_TINT[mat] : '#b4b8c0', helm: !!p.equipment.helmet };
+    return { role: p.role, classId: p.role && p.role !== 'Twin Soul' ? undefined : p.classId, wings: p.wingsTimer > 0 || p.fullSets.includes('phoenix') ? 'fire' : p.fullSets.includes('celestial') || p.fullSets.includes('radiant') ? 'light' : p.fullSets.includes('void') || p.fullSets.includes('abyssal') ? 'dark' : undefined, armor: p.equipment.chestplate ? ARMOR_TINT[p.equipment.chestplate.rarity] : '#7b6248', weapon: weaponClass(w).kind, weaponColor: mat ? WEAPON_TINT[mat] : '#b4b8c0', helm: !!p.equipment.helmet };
 }
 
 /** The first five floor variants are plain stone; the rest carry the biome's decoration and are used sparingly. */
@@ -37,15 +39,21 @@ export class Renderer {
     private list: Item[] = [];
     /** Lights gathered while drawing the scene: x, y, radius, colour, strength. */
     private lights: [number, number, number, string, number][] = [];
+    /** Mist, sky and drifting lights. Off means a plain dark backdrop, for slow machines. */
+    fancy = loadSettings().fancy;
+    /** A small copy of where the scene is solid, so the light map leaves the sky alone. */
+    private mask = document.createElement('canvas'); private mctx = this.mask.getContext('2d')!;
+    private props = new WeakMap<Level, (Prop & { x: number; y: number; gx: number; gy: number } | null)[]>();
 
     constructor(private game: Game) { this.ctx = game.ctx; }
-    resize(dpr: number) { this.dpr = dpr; this.light.width = Math.ceil(this.game.width / 3); this.light.height = Math.ceil(this.game.height / 3); }
+    resize(dpr: number) { this.dpr = dpr; this.light.width = Math.ceil(this.game.width / 3); this.light.height = Math.ceil(this.game.height / 3); this.mask.width = Math.ceil(this.game.width / 2 * Math.min(dpr, 1.4)); this.mask.height = Math.ceil(this.game.height / 2 * Math.min(dpr, 1.4)); }
 
     draw(dt: number) {
         const { ctx: c, game: g } = this, { level, fx } = g;
         this.t += dt; const t = this.t;
         c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-        c.fillStyle = '#050408'; c.fillRect(0, 0, g.width, g.height);
+        const biome = Object.keys(BIOME_DB).find(k => BIOME_DB[k] === level.biomeAt(g.player.x, g.player.y)) || 'crypt', fancy = this.fancy;
+        if (fancy) c.clearRect(0, 0, g.width, g.height); else { c.fillStyle = '#050408'; c.fillRect(0, 0, g.width, g.height); }
         const sh = fx.shake, ox = sh ? (Math.random() - 0.5) * sh : 0, oy = sh ? (Math.random() - 0.5) * sh : 0;
         const cx = isoX(g.cam.x, g.cam.y), cy = isoY(g.cam.x, g.cam.y);
         c.save(); c.translate(g.width / 2 + ox, g.height / 2 + oy); c.scale(g.zoom, g.zoom); c.translate(-cx, -cy);
@@ -62,43 +70,95 @@ export class Renderer {
             if (i.k === 0) this.wall(c, i, pd, psx, psy);
             else if (i.k === 1) this.entity(c, i.ref, t);
             else if (i.k === 2) this.hero(c, i.ref, t);
+            else if (i.k === 4) { c.save(); c.translate(i.x, i.y); c.globalAlpha = i.ref.v; this.shadow(c, 0, 0, 12); drawProp(c, i.ref.p, i.ref.p.gx, i.ref.p.gy, t); c.restore(); c.globalAlpha = 1; }
+            else if (i.k === 5) this.pet(c, i, t);
             else { c.globalAlpha = this.cover(i.x, i.y + 38 - TILE * COS * SQUASH, i.d, pd, psx, psy); this.torch(c, i, t); c.globalAlpha = 1; }
         }
         this.sceneLights(t);
+        if (fancy) { const m = this.mctx; m.globalCompositeOperation = 'copy'; m.drawImage(c.canvas, 0, 0, this.mask.width, this.mask.height); }
         this.applyLight(cx, cy, hw, hh, dt);
+        if (fancy) {
+            // The light map also painted the empty air. Cut it back out, then slide the sky in underneath.
+            c.save(); c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); c.globalCompositeOperation = 'destination-in'; c.drawImage(this.mask, 0, 0, g.width, g.height); c.restore();
+            this.under(c, cx, cy, t, dt, biome);
+            drawMotes(c, BIOME_DB[biome].decor, cx, cy, hw, hh, t);
+        }
 
         c.globalCompositeOperation = 'lighter';
         for (const i of this.list) if (i.k === 3) { const f = 0.75 + Math.sin(t * 11 + i.ref.seed * 7) * 0.12; drawGlow(c, i.x, i.y - 8, 46, BIOME_DB[level.biomeMap[i.ref.y][i.ref.x]].light, 0.5 * f); }
         g.projectiles.forEach(p => this.projectile(c, p));
-        this.bursts(c, t);
+        this.gazes(c, t); this.bursts(c, t);
         for (const s of fx.sparks) { const a = Math.min(1, s.life / s.max * 1.6), sx = isoX(s.x, s.y), sy = isoY(s.x, s.y) - s.z; if (!s.glow) continue; drawGlow(c, sx, sy, s.size * 2.6, s.color, a); }
         c.globalCompositeOperation = 'source-over';
         for (const s of fx.sparks) if (!s.glow) { c.globalAlpha = Math.min(1, s.life / s.max * 1.6); c.fillStyle = s.color; c.fillRect(isoX(s.x, s.y) - s.size / 2, isoY(s.x, s.y) - s.z, s.size * 1.4, s.size * 1.4); }
         c.globalAlpha = 1;
-        this.overlay(c, t, seen);
+        if (!g.photo) this.overlay(c, t, seen);
         c.restore();
+    }
+    /** Paints the sky behind everything already on the canvas. */
+    private back = document.createElement('canvas');
+    private under(c: CanvasRenderingContext2D, cx: number, cy: number, t: number, dt: number, biome: string) {
+        const g = this.game, b = this.back, S = 0.6, w = Math.ceil(g.width * S), h = Math.ceil(g.height * S); if (b.width !== w || b.height !== h) { b.width = w; b.height = h; }
+        const x = b.getContext('2d')!; x.setTransform(S, 0, 0, S, 0, 0); x.globalCompositeOperation = 'source-over'; drawSky(x, g.width, g.height, cx * g.zoom, cy * g.zoom, t, dt, biome, true);
+        c.save(); c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); c.globalCompositeOperation = 'destination-over'; c.drawImage(b, 0, 0, g.width, g.height); c.restore();
+    }
+    private growth(level: Level) {
+        let l = this.props.get(level); if (l) return l;
+        const busy = new Set(level.entities.filter(e => e.type !== 'enemy').map(e => Math.floor(e.y / TILE) * level.width + Math.floor(e.x / TILE))); l = [];
+        for (let y = 0; y < level.height; y++) for (let x = 0; x < level.width; x++) {
+            const i = y * level.width + x; if (level.tiles[y][x] !== 0 || level.hazard[i] || busy.has(i)) { l.push(null); continue; }
+            const n = level.solid(x, y - 1), w = level.solid(x - 1, y), p = propAt(BIOME_DB[level.biomeMap[y][x]].decor, x, y, n || w);
+            l.push(p && { ...p, gx: x, gy: y, x: (x + (w ? 0.27 : 0.25 + tileHash(x, y, 31) * 0.5)) * TILE, y: (y + (n ? 0.27 : 0.25 + tileHash(x, y, 32) * 0.5)) * TILE });
+        }
+        this.props.set(level, l); return l;
+    }
+    private pet(c: CanvasRenderingContext2D, i: Item, t: number) {
+        const f = i.ref; c.save(); c.translate(i.x, i.y); this.shadow(c, 0, 0, 9); c.translate(0, -f.z - (f.id === 'cat' ? 9 : 0) - Math.sin(clamp(f.leap / 0.3, 0, 1) * Math.PI) * 30); drawFamiliar(c, f.id, t, f.face); c.restore();
+        this.lights.push([i.x, i.y - f.z, f.id === 'wisp' ? 230 : 100, ({ wisp: '#ffd98a', drake: '#ff9a4a', fairy: '#8dffc8', jelly: '#7fe6ff' } as Record<string, string>)[f.id] || '#c4b3ff', 0.75]);
+    }
+    /** The long stare of the Dreaming Eye. */
+    private gazes(c: CanvasRenderingContext2D, t: number) {
+        for (const e of this.game.foes) if (e.gaze > 0 && e.gazeR) {
+            const x = isoX(e.x, e.y), y = isoY(e.x, e.y) - 30, tx = isoX(e.x + Math.cos(e.gazeA) * e.gazeR, e.y + Math.sin(e.gazeA) * e.gazeR), ty = isoY(e.x + Math.cos(e.gazeA) * e.gazeR, e.y + Math.sin(e.gazeA) * e.gazeR) - 10; c.lineCap = 'round';
+            for (const [w, s] of [[46, 'rgba(255,120,220,0.22)'], [24, 'rgba(255,150,235,0.45)'], [9 + Math.sin(t * 40) * 2, '#ffffff']] as const) { c.strokeStyle = s; c.lineWidth = w; c.beginPath(); c.moveTo(x, y); c.lineTo(tx, ty); c.stroke(); } drawGlow(c, tx, ty, 70, '#ff9ae6');
+        }
     }
 
     // ── Ground ─────────────────────────────────────────────────────────────
     private floors(c: CanvasRenderingContext2D, seen: (x: number, y: number, m?: number) => boolean, dt: number, t: number) {
-        const { level } = this.game, k = 1 - Math.exp(-dt * 8), W = level.width;
+        const { level } = this.game, k = 1 - Math.exp(-dt * 8), W = level.width, grows = this.growth(level), dark = this.game.allTwists.includes('lightsout');
         for (let y = 0; y < level.height; y++) for (let x = 0; x < W; x++) {
-            const f = level.fog[y][x], i = y * W + x, want = f === 2 ? 1 : f === 1 ? 0.42 : 0;
+            const f = level.fog[y][x], i = y * W + x, want = f === 2 ? 1 : f === 1 ? 0.78 : 0;
             if (!f && !level.vis[i]) continue;
             const v = level.vis[i] += (want - level.vis[i]) * k;
             const sx = (x - y) * TILE * COS, sy = (x + y) * TILE * COS * SQUASH;
             if (!seen(sx, sy + 32, 100)) continue;
-            const tile = level.tiles[y][x];
+            const tile = level.tiles[y][x], hz = level.hazard[i];
+            // Rock hangs down wherever nothing is known to stand in front.
+            if (this.fancy && !level.fog[y + 1]?.[x + 1] && !(level.fog[y][x + 1] && level.fog[y + 1]?.[x])) { c.globalAlpha = v; c.drawImage(rootSprite(level.biomeMap[y][x], (x * 7 + y * 3) % 3), sx - 47, sy + TILE_H / 2 - 1, 94, 120); }
             if (tile === 1 || tile === DOOR) { this.list.push({ d: (x + y + 1) * TILE, k: 0, x: sx, y: sy, ref: { x, y, v, door: tile === DOOR } }); continue; }
             const set = tileSet(level.biomeMap[y][x]);
             c.globalAlpha = v;
+            if (hz) {
+                const same = (a: number, b: number) => level.hazard[b * W + a] === hz, edge = (same(x, y - 1) ? 0 : 1) | (same(x + 1, y) ? 0 : 2) | (same(x, y + 1) ? 0 : 4) | (same(x - 1, y) ? 0 : 8);
+                c.save(); c.translate(sx, sy);
+                if (hz === HAZARD.rift) {
+                    if (!this.fancy) { c.save(); this.iso(c); c.fillStyle = '#150b30'; c.fillRect(-0.7, -0.7, 65.4, 65.4); c.restore(); }
+                    for (const [bit, s] of [[1, 1], [8, -1]]) if (edge & bit) { c.save(); c.transform(COS * s, COS * SQUASH, 0, 1, 0, 0); const g = c.createLinearGradient(0, 0, 0, 30); g.addColorStop(0, shade(BIOME_DB[level.biomeMap[y][x]].wall, s > 0 ? 0.6 : 0.8)); g.addColorStop(1, alpha(BIOME_DB[level.biomeMap[y][x]].wall, 0)); c.fillStyle = g; c.fillRect(0, 0, 64, 30); c.restore(); }
+                }
+                this.iso(c); drawHazard(c, hz, x, y, t, edge); c.restore();
+                if (f === 2 && (x + y) % 2 === 0) this.lights.push([sx, sy + 32, hz === HAZARD.lava ? 170 + Math.sin(t * 2 + x) * 14 : 125, ['', '#ff7a2a', '#a5dcff', '#8aff6a', '#a58aff'][hz], hz === HAZARD.lava ? 0.85 : 0.6]);
+                if (f === 2 && hz === HAZARD.lava && Math.random() < dt * 0.35 && !this.game.isPaused) this.game.fx.sparks.push({ x: (x + Math.random()) * TILE, y: (y + Math.random()) * TILE, z: 1, vx: 0, vy: 0, vz: 70, life: 1.1, max: 1.1, size: 3, color: '#ffb13a', grav: 20, glow: true });
+                continue;
+            }
+            const p = grows[i]; if (p) { const px = isoX(p.x, p.y), py = isoY(p.x, p.y); this.list.push({ d: p.x + p.y, k: 4, x: px, y: py, ref: { p, v } }); if (f === 2 && p.glow && !(dark && p.kind === 'candles')) this.lights.push([px, py - 14, p.r!, p.glow, 0.6]); }
             c.drawImage(set.floors[floorVariant(x, y)], sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H);
             // Contact shadow where a wall stands behind this tile.
             const n = level.solid(x, y - 1), w = level.solid(x - 1, y);
             if (n || w) { c.save(); c.translate(sx, sy); this.iso(c); c.fillStyle = 'rgba(0,0,0,0.3)'; if (n) c.fillRect(0, 0, TILE, 15); if (w) c.fillRect(0, 0, 15, TILE); c.restore(); }
             if (tile === OPEN_DOOR) { c.save(); c.translate(sx, sy); this.iso(c); c.strokeStyle = '#c5a059'; c.lineWidth = 4; c.strokeRect(3, 3, 58, 58); c.restore(); }
             if (f === 2 && BIOME_DB[level.biomeMap[y][x]].decor === 'lava' && floorVariant(x, y) >= PLAIN) this.lights.push([sx, sy + 32, 95 + Math.sin(t * 2 + x) * 10, '#ff5a1f', 0.55]);
-            if (f === 2 && tileHash(x, y, 9) < 0.05 && ['void', 'toxic', 'stars'].includes(BIOME_DB[level.biomeMap[y][x]].decor)) this.lights.push([sx, sy + 32, 110, BIOME_DB[level.biomeMap[y][x]].accent, 0.4]);
+            if (f === 2 && tileHash(x, y, 9) < 0.05 && ['void', 'toxic', 'stars', 'garden', 'astral'].includes(BIOME_DB[level.biomeMap[y][x]].decor)) this.lights.push([sx, sy + 32, 110, BIOME_DB[level.biomeMap[y][x]].accent, 0.4]);
         }
         c.globalAlpha = 1;
     }
@@ -132,7 +192,7 @@ export class Renderer {
         }
         for (const b of g.fx.bursts) if (b.type === 'fire_crater') { const k = Math.min(1, b.life); c.globalAlpha = k * 0.8; c.fillStyle = '#140a08'; c.beginPath(); c.arc(b.x, b.y, 95, 0, 7); c.fill(); c.globalAlpha = 1; this.lights.push([isoX(b.x, b.y), isoY(b.x, b.y), 210, '#ff6a2a', k]); }
         // Aim marker under the cursor.
-        if (!g.isPaused && !g.isGameOver && !g.ui.touch.active) { const m = g.input.mousePosWorld; c.strokeStyle = 'rgba(255,255,255,0.4)'; c.lineWidth = 2; c.beginPath(); c.arc(m.x, m.y, 11, 0, 7); c.stroke(); }
+        if (!g.isPaused && !g.isGameOver && !g.ui.touch.active && !g.photo) { const m = g.input.mousePosWorld; c.strokeStyle = 'rgba(255,255,255,0.4)'; c.lineWidth = 2; c.beginPath(); c.arc(m.x, m.y, 11, 0, 7); c.stroke(); }
         c.restore(); c.globalAlpha = 1;
     }
     private stairs(c: CanvasRenderingContext2D, e: Entity, t: number) {
@@ -158,7 +218,8 @@ export class Renderer {
         const add = (o: any, k: number) => { const x = isoX(o.x, o.y), y = isoY(o.x, o.y); if (seen(x, y, 90)) L.push({ d: o.x + o.y, k, x, y, ref: o }); };
         for (const e of level.entities) if (!e.dead && !e.type.startsWith('stairs') && level.fogAt(e.x, e.y) === 2) add(e, 1);
         for (const p of g.roster) if (p === g.player || level.fogAt(p.x, p.y) === 2) add(p, 2);
-        for (const o of level.torches) if (level.fog[o.y][o.x] === 2) { const l = o.face === 'l', wx = (o.x + (l ? 0.5 : 1)) * TILE, wy = (o.y + (l ? 1 : 0.5)) * TILE, x = isoX(wx, wy), y = isoY(wx, wy) - 38; if (seen(x, y, 200)) L.push({ d: (o.x + o.y + 1) * TILE + 2, k: 3, x, y, ref: o }); }
+        if (g.pet) add(g.pet, 5);
+        if (!g.allTwists.includes('lightsout')) for (const o of level.torches) if (level.fog[o.y][o.x] === 2) { const l = o.face === 'l', wx = (o.x + (l ? 0.5 : 1)) * TILE, wy = (o.y + (l ? 1 : 0.5)) * TILE, x = isoX(wx, wy), y = isoY(wx, wy) - 38; if (seen(x, y, 200)) L.push({ d: (o.x + o.y + 1) * TILE + 2, k: 3, x, y, ref: o }); }
     }
     /** Opacity of something standing at (x, y): lower when it would hide you. */
     private cover(x: number, y: number, d: number, pd: number, px: number, py: number) {
@@ -194,7 +255,10 @@ export class Renderer {
             case 'chest': this.shadow(c, 0, 0, 24); if (e.isCorpse) { if (e.isSpecial) drawChest(c, true, true); else drawCorpse(c); } else drawChest(c, !!e.isSpecial, !!e.opened); if (e.inventory!.length && !e.isCorpse) this.lights.push([x, y - 14, 70, e.isSpecial ? '#d49bff' : '#ffd075', 0.6]); break;
             case 'npc': this.shadow(c, 0, 0, 20); if (g.player.x - g.player.y < e.x - e.y) c.scale(-1, 1); drawMerchant(c, t, !!e.god); this.lights.push([x, y - 22, 150, '#ffd98a', 0.8]); break;
             case 'recruitable_npc': { this.shadow(c, 0, 0, 18); drawHero(c, this.pose(e, t, e.color), { role: e.role, armor: '#7b6248', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#b4b8c0', helm: false }, 0, false, false); this.lights.push([x, y - 20, 110, '#bfe0ff', 0.6]); break; }
-            case 'mirror_image': this.shadow(c, 0, 0, 18); c.globalAlpha = 0.55 + Math.sin(t * 9) * 0.1; if (e.face < 0) c.scale(-1, 1); drawHero(c, { ...this.pose(e, t, g.player.displayColor()), walk: e.walk || 0 }, heroLook(g.hero), 0.2, e.swing > 0, false); this.lights.push([x, y - 20, 90, '#a29bfe', 0.6]); break;
+            case 'well': this.shadow(c, 0, 0, 32); drawWell(c, t, !!e.used); if (!e.used) this.lights.push([x, y - 22, 150, '#9fb4ff', 0.85]); break;
+            case 'rift': case 'rift-home': { const col = e.secret ? '#ff7ad0' : e.type === 'rift' ? '#a58aff' : '#8fffd0'; this.shadow(c, 0, 0, 20); drawRift(c, t + e.x, col); this.lights.push([x, y - 40, 260, col, 1]); break; }
+            case 'relic': this.shadow(c, 0, 0, 12); drawRelic(c, t); this.lights.push([x, y - 24, 170, '#ffe48a', 1]); break;
+            case 'mirror_image': this.shadow(c, 0, 0, 18); c.globalAlpha = 0.55 + Math.sin(t * 9) * 0.1; if (e.face < 0) c.scale(-1, 1); drawHero(c, { ...this.pose(e, t, e.shade ? '#4a3a6a' : g.player.displayColor()), walk: e.walk || 0 }, heroLook(g.hero), 0.2, e.swing > 0, false); this.lights.push([x, y - 20, 90, '#a29bfe', 0.6]); break;
             case 'barrel': this.shadow(c, 0, 0, 17); drawBarrel(c, !!e.explosive); break;
             case 'shrine': this.shadow(c, 0, 0, 24); drawShrine(c, t, !!e.used); if (!e.used) this.lights.push([x, y - 50, 170, '#ffe48a', 0.9]); break;
             case 'fountain': this.shadow(c, 0, 0, 32); drawFountain(c, t, !!e.used); if (!e.used) this.lights.push([x, y - 16, 150, '#6fe0ff', 0.8]); break;
@@ -203,7 +267,9 @@ export class Renderer {
                 const it = e.item!, gold = it.id === 'gold_pile', bob = Math.sin(t * 3 + e.x) * 3;
                 this.shadow(c, 0, 0, gold ? 9 : 13);
                 if (gold) { for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? '#ffd75a' : '#e2ac34'; c.strokeStyle = '#6b4a12'; c.lineWidth = 1; c.beginPath(); c.ellipse(-5 + (i % 2) * 9, -2 - i * 3, 5.5, 3.4, 0, 0, 7); c.fill(); c.stroke(); } this.lights.push([x, y, 45, '#ffd75a', 0.6]); break; }
-                const col = it.type === 'key' ? '#ffd75a' : RARITY[it.rarity], gr = c.createLinearGradient(0, -110, 0, 0); gr.addColorStop(0, alpha(col, 0)); gr.addColorStop(1, alpha(col, 0.5)); c.fillStyle = gr; c.fillRect(-7, -110, 14, 110);
+                const col = it.legend ? '#ffb347' : it.type === 'key' ? '#ffd75a' : RARITY[it.rarity];
+                if (it.legend) { c.save(); c.globalCompositeOperation = 'lighter'; const lg = c.createLinearGradient(0, -330, 0, 0); lg.addColorStop(0, 'rgba(255,180,70,0)'); lg.addColorStop(1, 'rgba(255,205,110,0.75)'); c.fillStyle = lg; c.fillRect(-11 - Math.sin(t * 4) * 2, -330, 22 + Math.sin(t * 4) * 4, 330); for (let i = 0; i < 6; i++) { const k = (t * 0.5 + i / 6) % 1; drawGlow(c, Math.cos(i * 2 + t * 2) * 17, -k * 130, 7, '#ffd98a', 1 - k); } c.restore(); this.lights.push([x, y - 60, 190, col, 0.9]); }
+                const gr = c.createLinearGradient(0, -110, 0, 0); gr.addColorStop(0, alpha(col, 0)); gr.addColorStop(1, alpha(col, 0.5)); c.fillStyle = gr; c.fillRect(-7, -110, 14, 110);
                 const im = it.image && image(it.image); if (im) c.drawImage(im, -17, -40 + bob, 34, 34); else { c.font = '25px sans-serif'; c.textAlign = 'center'; c.fillStyle = '#fff'; c.fillText(it.icon, 0, -13 + bob); }
                 this.lights.push([x, y - 18, 85, col, 0.85]);
             }
@@ -220,6 +286,7 @@ export class Renderer {
         const ring = e.type === 'enchanted_ally' ? '#7dff9a' : el ? el.color : boss ? '#ff5a4a' : null;
         if (ring) { c.strokeStyle = ring; c.globalAlpha = 0.75; c.lineWidth = 2.4; c.beginPath(); c.ellipse(0, 0, 24 * size, 12 * size, 0, 0, 7); c.stroke(); c.globalAlpha = 1; }
         c.save(); c.scale((e.face || 1) * size, size);
+        if (e.thrall) c.globalAlpha = 0.85;
         if (e.enemyType === 'Phantasm') c.globalAlpha = 0.45 + Math.sin(t * 3 + e.x) * 0.25;
         drawMonster(c, look, stone ? { ...this.pose(e, 0, '#9b9aa0'), moving: false } : this.pose(e, t, e.baseColor!));
         c.restore();
@@ -227,7 +294,7 @@ export class Renderer {
         this.status(c, e, size, t);
         if (e.windup > 0) { c.font = `bold ${20 * Math.min(1.4, size)}px ${FONT}`; c.textAlign = 'center'; c.fillStyle = '#ff5a4a'; c.fillText('!', 0, -70 * size); }
         c.restore();
-        const hot = ({ elemental: '#ff8a3a', lich: '#b98bff', reaver: '#9a5cff', ghost: '#9fdcff', tome: '#a8a2ff', drone: '#ff6a4a' } as Record<string, string>)[look];
+        const hot = ({ jelly: '#7fe6ff', moth: '#e0a8ff', imp: '#ffd75a', elemental: '#ff8a3a', lich: '#b98bff', reaver: '#9a5cff', ghost: '#9fdcff', tome: '#a8a2ff', drone: '#ff6a4a' } as Record<string, string>)[look];
         if (hot || boss || el) this.lights.push([x, y - 26 * size, (boss ? 260 : 105) * (el ? 1.1 : 1), boss ? BOSSES[e.boss!].color : el?.color || hot, 0.7]);
     }
     /** Brief light over something that was just hit. */
@@ -252,15 +319,18 @@ export class Renderer {
         const swinging = p.swingTime > 0, w = weaponClass(p.equipment.weapon), k = swinging ? 1 - p.swingTime / p.swingMax : 0;
         const melee = !['bow', 'staff'].includes(w.kind), thrust = w.kind === 'spear' || w.kind === 'dagger';
         const wa = p.swingAngle + (swinging && melee && !thrust ? (k - 0.5) * w.arc * 2.2 * p.swingDir : 0), aim = Math.atan2(isoY(Math.cos(wa), Math.sin(wa)), isoX(Math.cos(wa), Math.sin(wa)));
+        const s = p.avatarTimer > 0 ? 1.5 : 1; if (s > 1) { c.globalCompositeOperation = 'lighter'; drawGlow(c, 0, -40, 110, '#ffd06a', 0.5 + Math.sin(t * 7) * 0.1); c.globalCompositeOperation = 'source-over'; }
         c.save();
         if (p.etherealTimer > 0) c.globalAlpha = 0.45 + Math.sin(t * 9) * 0.12;
         const face = swinging ? (isoX(Math.cos(p.swingAngle), Math.sin(p.swingAngle)) >= 0 ? 1 : -1) : p.face;
-        c.scale(face, 1);
+        c.scale(face * s, s);
         if (thrust && swinging) c.translate(Math.sin(k * Math.PI) * 7, 0);
         drawHero(c, { t, walk: p.walk, moving: p.moving && !this.game.isPaused, swing: 0, wind: 0, color: col, flash: false, boss: false }, heroLook(p), aim, swinging, face < 0);
         c.restore();
         if (p.flash > 0) this.flash(c, 1, '#ff3a2a', 0.9);
         if (p.fortressTimer > 0 || p.parryTimer > 0 || p.armorBuffs.length || p.manaShieldTimer > 0) { const q = p.fortressTimer > 0 ? '#dfe6f2' : p.parryTimer > 0 ? '#ffe27a' : p.manaShieldTimer > 0 ? '#5aa8ff' : '#c9d6e6'; c.strokeStyle = q; c.globalAlpha = 0.55 + Math.sin(t * 8) * 0.15; c.lineWidth = 2.4; c.beginPath(); c.ellipse(0, -30, 27, 39, 0, 0, 7); c.stroke(); c.globalAlpha = 0.1; c.fillStyle = q; c.fill(); c.globalAlpha = 1; }
+        if (p.ward) { c.globalAlpha = 0.6 + Math.sin(t * 3) * 0.2; c.strokeStyle = '#ffe9a0'; c.lineWidth = 2; for (let i = 0; i < 3; i++) { const a = t * 1.1 + i * 2.094; c.save(); c.translate(Math.cos(a) * 25, -30 + Math.sin(a) * 9); c.beginPath(); c.moveTo(0, -11); c.lineTo(8, -7); c.lineTo(7, 4); c.lineTo(0, 11); c.lineTo(-7, 4); c.lineTo(-8, -7); c.closePath(); c.fillStyle = 'rgba(255,226,140,0.3)'; c.fill(); c.stroke(); c.restore(); } c.globalAlpha = 1; }
+        if (p.has('orbitals')) for (const i of [0, 1]) { const a = this.game.time * 3.4 + i * Math.PI, u = Math.cos(a) * 86, w = Math.sin(a) * 86; c.save(); c.globalCompositeOperation = 'lighter'; for (let k = 0; k < 5; k++) { const q = a - k * 0.13; drawGlow(c, isoX(Math.cos(q) * 86, Math.sin(q) * 86), isoY(Math.cos(q) * 86, Math.sin(q) * 86) - 24, 20 - k * 3, '#bfe0ff', 0.8 - k * 0.15); } c.fillStyle = '#fff'; c.beginPath(); c.arc(isoX(u, w), isoY(u, w) - 24, 5, 0, 7); c.fill(); c.restore(); }
         this.status(c, p, 1, t);
         c.restore();
         // Weapon arc
@@ -280,7 +350,7 @@ export class Renderer {
     private sceneLights(t: number) {
         const { projectiles, fx } = this.game;
         for (const p of projectiles) this.lights.push([isoX(p.x, p.y), isoY(p.x, p.y) - 20, 125, p.color === '#fff' ? '#ffffff' : p.color, 0.8]);
-        for (const b of fx.bursts) if (['explosion', 'shockwave', 'heal_burst', 'shield_burst', 'level', 'cone', 'line_fissure', 'zap', 'meteor'].includes(b.type)) this.lights.push([isoX(b.x, b.y), isoY(b.x, b.y) - 10, (b.r || 130) * 1.7, b.color, b.life / b.max]);
+        for (const b of fx.bursts) if (['explosion', 'shockwave', 'heal_burst', 'shield_burst', 'level', 'cone', 'line_fissure', 'zap', 'meteor', 'phoenix', 'pillar', 'rise', 'ult', 'starfall'].includes(b.type)) this.lights.push([isoX(b.x, b.y), isoY(b.x, b.y) - 10, (b.r || 130) * 1.7, b.color, b.life / b.max]);
         void t;
     }
     /** Multiplies the scene by a low-resolution light map, so darkness really is dark. */
@@ -308,6 +378,9 @@ export class Renderer {
             case 'wave': c.lineWidth = 6; c.beginPath(); c.arc(-9, 0, 18, -1, 1); c.stroke(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke(); break;
             case 'boulder': c.globalCompositeOperation = 'source-over'; c.rotate(t * 7); c.fillStyle = '#8b8f98'; c.beginPath(); for (let i = 0; i < 7; i++) { const r = 12 + Math.sin(i * 2.3) * 4; c.lineTo(Math.cos(i * 0.9) * r, Math.sin(i * 0.9) * r); } c.closePath(); c.fill(); c.strokeStyle = '#3a3d44'; c.lineWidth = 2; c.stroke(); break;
             case 'dart': if (p.type === 'arrow') { c.globalCompositeOperation = 'source-over'; c.strokeStyle = '#8a6238'; c.lineWidth = 2.6; c.beginPath(); c.moveTo(-20, 0); c.lineTo(12, 0); c.stroke(); c.fillStyle = '#e8ecf2'; c.beginPath(); c.moveTo(19, 0); c.lineTo(9, -5); c.lineTo(9, 5); c.fill(); c.fillStyle = '#d8473f'; c.fillRect(-21, -3, 7, 6); } else { c.beginPath(); c.moveTo(19, 0); c.lineTo(-9, -6); c.lineTo(-4, 0); c.lineTo(-9, 6); c.fill(); } break;
+            case 'crescent': { const s = (p.opt.size || 34); c.lineWidth = s * 0.42; c.strokeStyle = alpha(col, 0.55); c.lineCap = 'round'; c.beginPath(); c.arc(-s * 0.7, 0, s, -1.05, 1.05); c.stroke(); c.lineWidth = s * 0.16; c.strokeStyle = '#fff3c0'; c.stroke(); drawGlow(c, 0, 0, s * 1.6, col, 0.6); break; }
+            case 'petal': c.rotate(t * 7); for (let i = 0; i < 5; i++) { c.rotate(1.2566); c.fillStyle = i % 2 ? '#ffb3e2' : col; c.beginPath(); c.ellipse(7, 0, 7.5, 4, 0, 0, 7); c.fill(); } c.fillStyle = '#fff6c0'; c.beginPath(); c.arc(0, 0, 3, 0, 7); c.fill(); break;
+            case 'phoenix': drawPhoenix(c, t, 1.5); if (!this.game.isPaused) this.game.fx.spray(p.x, p.y, Math.random() < 0.5 ? '#ffb13a' : '#ff5a1f', 2, 90, { vz: 60, grav: 30 }); break;
             case 'beam': c.fillStyle = alpha(col, 0.5); c.fillRect(-46, -7, 72, 14); c.fillStyle = '#fff'; c.fillRect(-40, -2.6, 64, 5.2); break;
             case 'pulse': c.beginPath(); c.arc(0, 0, 6 + Math.sin(t * 24) * 2.5, 0, 7); c.fill(); c.lineWidth = 2; c.beginPath(); c.arc(0, 0, 13 + Math.sin(t * 24) * 3, 0, 7); c.stroke(); break;
             default: c.beginPath(); c.arc(0, 0, 6.5 * big, 0, 7); c.fill(); c.lineWidth = 2; for (let i = 0; i < 2; i++) { c.beginPath(); c.arc(0, 0, 11.5 * big, t * 13 + i * Math.PI, t * 13 + i * Math.PI + 1.9); c.stroke(); }
@@ -333,6 +406,12 @@ export class Renderer {
                 case 'meteor': { const h = (1 - k) * 420; drawGlow(c, h * 0.35, -h, 85, '#ff8a3a'); drawGlow(c, h * 0.35, -h, 38, '#fff2c0'); break; }
                 case 'fall': { const h = (1 - k) * 260; c.strokeStyle = alpha(col, 0.7); c.lineWidth = 5; c.beginPath(); c.moveTo(h * 0.2, -h); c.lineTo(h * 0.2 + 13, -h - 58); c.stroke(); drawGlow(c, h * 0.2, -h, 24, col); break; }
                 case 'zap': case 'drain': case 'chain': { const ex = isoX(Math.cos(b.angle!) * r, Math.sin(b.angle!) * r), ey = isoY(Math.cos(b.angle!) * r, Math.sin(b.angle!) * r); c.globalAlpha = fade; if (b.type === 'chain') { c.globalCompositeOperation = 'source-over'; c.strokeStyle = '#c3c7d2'; c.lineWidth = 2.4; for (let i = 0; i < r / 11; i++) { const q = i / (r / 11); c.beginPath(); c.ellipse(ex * q, -26 + ey * q, i % 2 ? 6 : 3, 4, 0, 0, 7); c.stroke(); } } else for (const [w, s] of [[6, col], [2, '#fff']] as const) { c.strokeStyle = s; c.lineWidth = w; c.beginPath(); c.moveTo(0, -26); for (let i = 1; i < 7; i++) c.lineTo(ex * i / 7 + (Math.random() - 0.5) * 18, -26 + ey * i / 7 + (Math.random() - 0.5) * 18); c.lineTo(ex, ey - 26); c.stroke(); } break; }
+                case 'starfall': { const h = (1 - k) * 520, sx = h * 0.4; const g = c.createLinearGradient(sx, -h, sx + 90, -h - 220); g.addColorStop(0, alpha(col, 0.9)); g.addColorStop(1, alpha(col, 0)); c.strokeStyle = g; c.lineWidth = 9; c.lineCap = 'round'; c.beginPath(); c.moveTo(sx, -h); c.lineTo(sx + 90, -h - 220); c.stroke(); c.translate(sx, -h); drawGlow(c, 0, 0, 46, col); c.rotate(t * 8); c.fillStyle = '#fff'; c.beginPath(); for (let i = 0; i < 10; i++) { const q = i % 2 ? 6 : 16; c.lineTo(Math.cos(i * 0.628) * q, Math.sin(i * 0.628) * q); } c.closePath(); c.fill(); break; }
+                case 'rise': { const g = c.createLinearGradient(0, -120, 0, 0); g.addColorStop(0, alpha(col, 0)); g.addColorStop(1, alpha(col, 0.75 * fade)); c.fillStyle = g; c.fillRect(-20, -120, 40, 120); this.iso(c); c.rotate(t * 2); c.globalAlpha = fade; c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, 40, 0, 7); c.stroke(); c.beginPath(); for (let i = 0; i < 6; i++) c.lineTo(Math.cos(i * 2.51) * 40, Math.sin(i * 2.51) * 40); c.stroke(); break; }
+                case 'phoenix': c.translate(0, -40 - k * 190); c.globalAlpha = Math.min(1, fade * 2); c.rotate(-Math.PI / 2); drawPhoenix(c, t, 1.6 + k * 1.5); break;
+                case 'ult': { drawGlow(c, 0, -30, 320 * (0.3 + k), col, fade * 0.8); c.translate(0, -30); c.fillStyle = alpha(col, 0.35 * fade); for (let i = 0; i < 12; i++) { const a = i * 0.5236 + k * 0.9, l = 420 * Math.sqrt(k); c.beginPath(); c.moveTo(Math.cos(a) * 20, Math.sin(a) * 14); c.lineTo(Math.cos(a - 0.05) * l, Math.sin(a - 0.05) * l * 0.7); c.lineTo(Math.cos(a + 0.05) * l, Math.sin(a + 0.05) * l * 0.7); c.fill(); } break; }
+                case 'pillar': { const w = 34 * Math.sin(Math.min(1, k * 3) * Math.PI / 2) * Math.min(1, fade * 2), g = c.createLinearGradient(0, -900, 0, 0); g.addColorStop(0, alpha(col, 0)); g.addColorStop(0.5, alpha(col, 0.6)); g.addColorStop(1, alpha(col, 0.95)); c.fillStyle = g; c.fillRect(-w, -900, w * 2, 900); c.fillStyle = `rgba(255,255,255,${0.85 * fade})`; c.fillRect(-w * 0.4, -900, w * 0.8, 900); drawGlow(c, 0, 0, 90, col, fade); this.iso(c); c.strokeStyle = '#fff'; c.lineWidth = 4 * fade; c.beginPath(); c.arc(0, 0, 60 * Math.sqrt(k), 0, 7); c.stroke(); break; }
+                case 'brambles': this.iso(c); c.globalCompositeOperation = 'source-over'; c.globalAlpha = Math.min(1, fade * 2); c.strokeStyle = '#3f6b3a'; c.lineWidth = 6; for (let i = 0; i < 7; i++) { const a = i * 0.9, l = r * Math.min(1, k * 4); c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(Math.cos(a + 0.5) * l * 0.6, Math.sin(a + 0.5) * l * 0.6, Math.cos(a) * l, Math.sin(a) * l); c.stroke(); c.fillStyle = i % 2 ? '#ff6a9a' : '#ffc0dc'; c.beginPath(); c.arc(Math.cos(a) * l, Math.sin(a) * l, 8, 0, 7); c.fill(); } break;
                 case 'ghost': c.globalCompositeOperation = 'source-over'; c.globalAlpha = fade * 0.4; c.fillStyle = col; c.beginPath(); c.ellipse(0, -28, 13, 29, 0, 0, 7); c.fill(); break;
                 case 'soul': c.globalAlpha = fade * 0.8; drawGlow(c, Math.sin(k * 8) * 6, -24 - k * 74, 24 * fade + 5, col, fade); break;
                 case 'rune_float': c.globalAlpha = fade; c.fillStyle = col; c.font = '27px serif'; c.textAlign = 'center'; c.fillText(b.runeChar || 'ᚱ', 0, -30 - k * 55); break;
@@ -363,6 +442,16 @@ export class Renderer {
             else if (e.type === 'npc') { label(e.name, x, top - 12, '#ffe9a8', 14); if (g.quest?.completed) label('?', x, top - 29 + Math.sin(t * 4) * 3, '#ffe27a', 27); }
         }
         for (const p of g.roster) if (p !== g.player && level.fogAt(p.x, p.y) === 2) { const x = isoX(p.x, p.y), y = isoY(p.x, p.y) - 80; label(p.name.split(' ')[0], x, y - 5, p.downed ? '#ff8a8a' : '#cfeaff', 13); if (!p.downed) bar(x, y, 40, p.hp / p.maxHp, '#5fe08a', 4); }
+        if (g.focus && !g.focus.dead) { const f = g.focus, x = isoX(f.x, f.y), y = isoY(f.x, f.y); c.save(); c.translate(x, y); c.scale(1, 0.5); c.rotate(t * 1.5); c.strokeStyle = '#ffb36a'; c.lineWidth = 4; const r = 34 * (f.size || 1) + Math.sin(t * 6) * 3; for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(0, 0, r, i * 1.571, i * 1.571 + 0.9); c.stroke(); } c.restore(); }
+        for (const p of g.roster) {
+            const x = isoX(p.x, p.y), y = isoY(p.x, p.y);
+            if (p === g.second) { c.strokeStyle = '#7dffb0'; c.lineWidth = 2.4; c.beginPath(); c.ellipse(x, y, 23, 12, 0, 0, 7); c.stroke(); label('P2', x, y + 26, '#7dffb0', 14); }
+            else if (p !== g.player && p.order === 'hold') label('⚓', x, y + 25, '#cfeaff', 15);
+            if (p.sayTimer > 0 && p.say && level.fogAt(p.x, p.y) === 2) {
+                c.font = `14px ${FONT}`; const lines: string[] = []; let line = ''; for (const w of p.say.split(' ')) { if (c.measureText(line + w).width > 190) { lines.push(line.trim()); line = ''; } line += `${w} `; } lines.push(line.trim());
+                const w = Math.max(...lines.map(l => c.measureText(l).width)) + 22, h = lines.length * 17 + 13, by = y - 106 - h; c.globalAlpha = Math.min(1, p.sayTimer * 2.5, (4.2 - p.sayTimer) * 6 + 0.1); c.fillStyle = 'rgba(247,238,215,0.96)'; c.strokeStyle = '#5a3f22'; c.lineWidth = 1.6; c.beginPath(); c.roundRect(x - w / 2, by, w, h, 9); c.fill(); c.stroke(); c.beginPath(); c.moveTo(x - 6, by + h - 1); c.lineTo(x + 1, by + h + 9); c.lineTo(x + 7, by + h - 1); c.fill(); c.fillStyle = '#2c1c10'; c.textAlign = 'center'; lines.forEach((l, i) => c.fillText(l, x, by + 20 + i * 17)); c.globalAlpha = 1;
+            }
+        }
         for (const f of g.fx.texts) { const k = f.life / f.max, pop = k > 0.82 ? 1 + (k - 0.82) * 3.4 : 1; label(f.text, isoX(f.x, f.y), isoY(f.x, f.y) - f.z, f.color, f.size * pop, Math.min(1, k * 2.4)); }
         const pr = g.prompt;
         if (pr && !g.isPaused && !g.isGameOver) {
