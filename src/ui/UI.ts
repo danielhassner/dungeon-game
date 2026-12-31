@@ -1,0 +1,424 @@
+import { COMPANION_TEMPLATES } from '../data/companions';
+import { MERCHANT_DIALOGUES } from '../data/dialogue';
+import { byType, EQUIP_TYPES, ITEM_POOL, MAX_TEMPER, reforge, reforgeCost, temper, temperCost, temperGain, weaponClass, type EquipSlot } from '../data/items';
+import { MELEE_ABILITY_DB, MELEE_SKILL_TREE, SPELL_SKILL_TREE } from '../data/skills';
+import { SPELL_DB } from '../data/spells';
+import type { Item, Quest } from '../data/types';
+import { audio } from '../engine/Audio';
+import { keyLabel } from '../engine/binds';
+import type { Entity } from '../engine/entity';
+import type { Game } from '../engine/Game';
+import { Level } from '../engine/Level';
+import type { Player } from '../engine/Player';
+import { heroLook } from '../engine/Renderer';
+import { loadSave } from '../engine/save';
+import { drawHero } from '../render/sprites';
+import { $, button, draggable, el, esc, icon, reboot, setClass, setHidden, setHtml, setText, setVar } from './dom';
+import { MapView } from './MapView';
+import { settings } from './Settings';
+import { Touch } from './Touch';
+
+const SLOT_ICON: Record<EquipSlot, string> = { helmet: '🪖', chestplate: '🛡️', leggings: '👖', boots: '🥾', weapon: '⚔️' };
+const TYPE_NAME: Record<string, string> = { weapon: 'Weapon', helmet: 'Helmet', chestplate: 'Chestplate', leggings: 'Leggings', boots: 'Boots', potion: 'Potion', spellbook: 'Spellbook', key: 'Key' };
+const EFFECTS: [string, string, string][] = [
+    ['hasteTimer', '💨', 'Haste'], ['regenTimer', '💚', 'Regenerating'], ['powerTimer', '🔮', 'Arcane power: double spell damage'], ['warCryTimer', '🗣️', 'War cry: more melee damage'], ['fortressTimer', '🏰', 'Fortress: immune to damage'],
+    ['parryTimer', '🤺', 'Ready to parry'], ['etherealTimer', '👻', 'Ethereal: immune to hits'], ['stormTimer', '⚡', 'Storm'], ['manaShieldTimer', '🔷', 'Mana surge: spells recharge almost at once'],
+    ['burnTimer', '🔥', 'Burning'], ['poisonTimer', '☠️', 'Poisoned'], ['slowTimer', '🐌', 'Slowed'], ['rootTimer', '🌿', 'Rooted'], ['weakenTimer', '📉', 'Weakened'], ['blindTimer', '🌑', 'Blinded'], ['fearTimer', '😱', 'Terrified'],
+];
+type Tab = 'melee' | 'spell' | 'book' | 'quest';
+
+export class UI {
+    logDirty = true; readonly touch: Touch;
+    private map: MapView;
+    private slots: { root: HTMLElement; ico: HTMLElement; cd: HTMLElement; num: HTMLElement; key: HTMLElement; id?: string | null }[] = [];
+    private belt: { root: HTMLElement; id: string }[] = [];
+    private plates = new Map<HTMLCanvasElement, string>();
+    private tab: Tab = 'melee';
+    private picked: { kind: 'spell' | 'melee'; id: string } | null = null;
+    private sel = -1;
+    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | null = null;
+    private hurtLevel = 0; private tick = 0; private partyKey = ''; private bagKey = '';
+
+    constructor(private game: Game) {
+        this.map = new MapView(game); this.touch = new Touch(game);
+        ['inventory-panel', 'interaction-panel', 'skill-tree-panel', 'map-panel', 'game-menu'].forEach(id => draggable($(id)));
+        document.querySelectorAll<HTMLElement>('[data-close]').forEach(b => b.onclick = () => this.close(b.dataset.close!));
+        const bind = (id: string, run: () => void) => { $(id).onclick = () => { $(id).blur(); audio.play('ui'); run(); }; };
+        bind('inventory-toggle', () => this.toggleInventory()); bind('skills-toggle', () => this.toggleSkills()); bind('map-toggle', () => this.toggleMap()); bind('menu-toggle', () => this.toggleMenu());
+        bind('resume-btn', () => this.close('game-menu')); bind('game-controls-btn', () => settings.open(game));
+        bind('save-btn', () => { const ok = game.save(); this.toast(ok ? 'Game saved' : game.isSandbox ? 'Sandbox runs are not saved' : 'Could not save'); });
+        bind('main-menu-btn', () => { game.save(); reboot('home'); });
+        document.querySelectorAll<HTMLElement>('#skill-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.tab as Tab; audio.play('ui'); this.drawSkills(); });
+        this.buildBars();
+        addEventListener('mousemove', e => this.moveTip(e));
+        $('game-view').addEventListener('contextmenu', e => e.preventDefault());
+    }
+
+    // ── Windows ────────────────────────────────────────────────────────────
+    get isRebinding() { return !!settings.listening; }
+    private isOpen(id: string) { return !$(id).hidden; }
+    private open(id: string) { $(id).hidden = false; }
+    private close(id: string) {
+        if (!this.isOpen(id)) return;
+        $(id).hidden = true; this.hideTooltip();
+        const pause = ({ 'skill-tree-panel': 'skills', 'map-panel': 'map', 'game-menu': 'menu' } as Record<string, string>)[id];
+        if (pause) this.game.setPause(pause, false);
+        if (id === 'skill-tree-panel') { this.picked = null; $('game-view').classList.remove('assigning'); }
+        if (id === 'interaction-panel') { const wasShop = this.mode === 'shop' || this.mode === 'loot'; this.source = null; this.mode = null; $('game-view').classList.remove('shopping'); this.game.setPause('talk', false); if (wasShop) this.close('inventory-panel'); }
+        if (id === 'inventory-panel') this.sel = -1;
+    }
+    closeAll() {
+        if (!$('confirm-box').hidden) { $('confirm-box').hidden = true; return true; }
+        if (settings.isOpen) { settings.close(); return true; }
+        let any = false;
+        for (const id of ['interaction-panel', 'inventory-panel', 'skill-tree-panel', 'map-panel', 'game-menu']) if (this.isOpen(id)) { this.close(id); any = true; }
+        return any;
+    }
+    toggleMenu() {
+        if (this.isOpen('game-menu')) { this.close('game-menu'); return; }
+        const r = this.game.run; $('run-stats').textContent = `${r.kills} kills · ${this.clock(r.time)} played${this.game.isSandbox ? ' · sandbox runs are not saved' : ' · your saga saves by itself whenever you are safe'}`;
+        setHidden($('save-btn'), this.game.isSandbox); this.open('game-menu'); this.game.setPause('menu', true);
+    }
+    toggleInventory() { if (this.isOpen('inventory-panel')) this.close('inventory-panel'); else { this.open('inventory-panel'); this.drawBag(); } }
+    toggleMap() { if (this.isOpen('map-panel')) this.close('map-panel'); else { this.open('map-panel'); this.game.setPause('map', true); $('map-title').textContent = `Floor ${this.game.currentDepth}`; this.map.open(); } }
+    toggleSkills(tab?: Tab) { if (this.isOpen('skill-tree-panel')) { this.close('skill-tree-panel'); return; } if (tab) this.tab = tab; this.open('skill-tree-panel'); this.game.setPause('skills', true); this.drawSkills(); }
+    private clock(s: number) { const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m ${Math.floor(s % 60)}s`; }
+    keysChanged() { this.slots.forEach(s => s.id = undefined); this.belt.forEach(b => b.root.querySelector('kbd')!.textContent = keyLabel(this.game.keyBinds[b.id === 'health_potion' ? 'heal' : 'mana'])); }
+
+    // ── Action bar ─────────────────────────────────────────────────────────
+    private buildBars() {
+        const { game } = this, melee = $('melee-hotbar'), spells = $('spell-hotbar'), belt = $('belt');
+        for (let i = 0; i < 12; i++) {
+            const isMelee = i < 4, root = el('div', isMelee ? 'slot melee-slot' : 'slot hotbar-slot'), ico = el('span', 'ico'), cd = el('i', 'cd'), num = el('b', 'num'), key = el('kbd');
+            root.append(ico, cd, num, key); (isMelee ? melee : spells).append(root); this.slots.push({ root, ico, cd, num, key });
+            root.onclick = () => { if (this.picked) this.assign(i); else if (!game.isPaused && !game.isGameOver && !game.player.downed) { if (isMelee) game.player.useMelee(`melee${i + 1}`, game); else game.player.castSlot(i - 4, game); } };
+            root.oncontextmenu = () => { if (this.isOpen('skill-tree-panel')) { if (isMelee) game.player.meleeSlots[`melee${i + 1}`] = null; else game.player.hotbar[i - 4] = null; this.drawSkills(); } };
+            root.onmouseenter = e => { const id = this.slotId(i); if (id) this.tip(this.abilityHtml(isMelee ? 'melee' : 'spell', id), e); };
+            root.onmouseleave = () => this.hideTooltip();
+        }
+        for (const id of ['health_potion', 'mana_potion']) {
+            const root = el('div', 'slot belt-slot', `<span class="ico">${ITEM_POOL[id].icon}</span><b class="num"></b><kbd>${keyLabel(game.keyBinds[id === 'health_potion' ? 'heal' : 'mana'])}</kbd>`);
+            root.onclick = () => { if (!game.isPaused && !game.isGameOver) game.player.quaff(id, game); };
+            root.onmouseenter = e => this.tip(this.itemHtml(ITEM_POOL[id]), e); root.onmouseleave = () => this.hideTooltip();
+            belt.append(root); this.belt.push({ root, id });
+        }
+    }
+    private slotId(i: number) { const p = this.game.player; return i < 4 ? p.meleeSlots[`melee${i + 1}`] : p.hotbar[i - 4]; }
+    private updateBars() {
+        const { player: p, keyBinds: k } = this.game;
+        this.slots.forEach((s, i) => {
+            const id = this.slotId(i), isMelee = i < 4;
+            if (s.id !== id) {
+                s.id = id; s.key.textContent = keyLabel(k[isMelee ? `melee${i + 1}` : `spell${i - 3}`]);
+                const a = id ? (isMelee ? MELEE_ABILITY_DB[id] : SPELL_DB[id]) : null; s.ico.textContent = a?.icon || ''; s.root.classList.toggle('empty', !a); s.root.style.setProperty('--c', a?.color || '#5a3e1b');
+            }
+            const left = id ? (isMelee ? p.meleeCooldowns : p.cooldowns)[id] || 0 : 0, max = id ? (isMelee ? MELEE_ABILITY_DB[id] : SPELL_DB[id])?.cooldown || 1 : 1;
+            setVar(s.cd, '--p', `${Math.round(Math.min(1, left / max) * 60) * 6}deg`); setText(s.num, left > 0.95 ? String(Math.ceil(left)) : ''); setClass(s.root, 'cooling', left > 0);
+        });
+        this.belt.forEach(b => { const n = p.inventory.filter(it => it?.id === b.id).length; setText(b.root.querySelector<HTMLElement>('.num')!, String(n)); setClass(b.root, 'none', !n); });
+    }
+
+    // ── HUD ────────────────────────────────────────────────────────────────
+    update(dt: number) {
+        const { game: g } = this, p = g.player; this.tick++;
+        this.updateBars(); this.touch.update();
+        setText($('stat-name'), p.name); setText($('stat-level'), `Level ${p.level}`);
+        setText($('hp-text'), `${Math.max(0, Math.ceil(p.hp))} / ${Math.round(p.maxHp)}`); setVar($('hp-bar'), 'width', `${(Math.max(0, p.hp) / p.maxHp * 100).toFixed(1)}%`); setVar($('xp-bar'), 'width', `${(p.xpProgress * 100).toFixed(1)}%`);
+        setText($('stat-ac'), `🛡️ ${p.ac}`); setText($('gold-count'), `🪙 ${g.isSandbox ? '∞' : g.gold.toLocaleString()}`); setText($('stat-sp'), g.skillPoints ? `🌟 ${g.skillPoints} to spend` : '');
+        setClass($('skills-toggle'), 'glow', g.skillPoints > 0 && !g.isSandbox); setClass($('hero-plate'), 'low', p.hp / p.maxHp < 0.3);
+        setText($('stat-depth'), `Floor ${g.currentDepth} · ${g.level.biomeAt(p.x, p.y).name}`);
+        this.portrait($('portrait'), p);
+        const st = EFFECTS.filter(([k]) => (p as any)[k] > 0); if (p.armorBuffs.length) st.push(['', '🪨', 'Extra armor']);
+        setHtml($('status-row'), st.map(([, i, n]) => `<span title="${n}">${i}</span>`).join(''));
+        this.updateParty(); this.updateQuest();
+
+        const b = g.boss; setHidden($('boss-bar'), !b);
+        if (b) { setText($('boss-name'), b.enemyType!); setVar($('boss-hp'), 'width', `${(b.hp! / b.maxHp! * 100).toFixed(1)}%`); setClass($('boss-bar'), 'enraged', b.hp! < b.maxHp! * 0.5); }
+        setHidden($('pause-note'), !g.manualPause); setText($('pause-key'), `press ${keyLabel(g.keyBinds.pause)} to resume`);
+
+        this.hurtLevel = Math.max(0, this.hurtLevel - dt * 1.8);
+        const low = p.hp / p.maxHp < 0.3 && !g.isGameOver ? 0.35 + Math.sin(performance.now() / 260) * 0.14 : 0;
+        setVar($('hurt-vignette'), 'opacity', Math.min(1, this.hurtLevel + low).toFixed(2));
+        if (this.logDirty) { this.logDirty = false; const box = $('message-log'); box.innerHTML = ''; g.messageLog.slice(-6).forEach(m => { const d = el('div'); d.textContent = m; box.append(d); }); }
+        if (this.tick % 4 === 0) { this.map.mini(); if (this.isOpen('map-panel')) this.map.draw(); }
+        if (this.isOpen('inventory-panel') && this.tick % 6 === 0) { const k = this.bagSig(); if (k !== this.bagKey) this.drawBag(); }
+    }
+    private portrait(c: HTMLCanvasElement, p: Player) {
+        const rainbow = p.color === 'rainbow', key = `${p.name}|${p.color}|${rainbow ? this.tick >> 3 : ''}|${EQUIP_TYPES.map(t => p.equipment[t]?.name).join()}|${p.downed}`;
+        if (this.plates.get(c) === key) return; this.plates.set(c, key);
+        const x = c.getContext('2d')!, s = c.width / 72; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
+        const g = x.createRadialGradient(c.width / 2, c.height * 0.4, 4, c.width / 2, c.height / 2, c.width * 0.7); g.addColorStop(0, '#5b4a63'); g.addColorStop(1, '#17111c'); x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
+        if (p.downed) x.filter = 'grayscale(1)';
+        x.setTransform(s * 1.55, 0, 0, s * 1.55, c.width / 2, c.height * 1.42);
+        drawHero(x, { t: 0, walk: 0, moving: false, swing: 0, wind: 0, color: p.displayColor(), flash: false, boss: false }, heroLook(p), 0.6, false, false); x.filter = 'none';
+    }
+    private updateParty() {
+        const { game: g } = this, others = g.roster.filter(c => c !== g.player), key = others.map(c => c.name).join('|'), box = $('party-hud');
+        if (key !== this.partyKey) {
+            this.partyKey = key; box.innerHTML = '';
+            others.forEach(c => {
+                const d = el('div', 'party-card', `<canvas width="80" height="80"></canvas><div><b>${esc(c.name)}</b><small>${esc(c.role || 'Hero')}</small><div class="bar hp"><i></i></div></div>`);
+                d.title = `Click to take control of ${c.name}`; d.onclick = () => g.controlCharacter(c); box.append(d);
+            });
+        }
+        others.forEach((c, i) => { const d = box.children[i] as HTMLElement; if (!d) return; this.portrait(d.querySelector('canvas')!, c); setVar(d.querySelector<HTMLElement>('i')!, 'width', `${(c.hp / c.maxHp * 100).toFixed(0)}%`); setClass(d, 'downed', c.downed); });
+    }
+    private updateQuest() {
+        const q = this.game.quest; setHidden($('quest-tracker'), !q); if (!q) return;
+        setText($('qt-name'), q.completed ? `${q.name}: see a merchant` : q.name); setText($('qt-text'), `${q.progress} / ${q.target}`); setVar($('qt-bar'), 'width', `${q.progress / q.target * 100}%`); setClass($('quest-tracker'), 'done', q.completed);
+    }
+    hurt(frac: number) { this.hurtLevel = Math.min(0.9, this.hurtLevel + 0.22 + frac * 1.6); }
+    toast(msg: string, kind = '', sub = '') {
+        const box = $('toasts'), d = el('div', `toast ${kind}`); d.textContent = msg; if (sub) { const s = el('small'); s.textContent = sub; d.append(s); }
+        box.append(d); while (box.children.length > 3) box.firstChild!.remove(); setTimeout(() => d.remove(), kind ? 3400 : 2500);
+    }
+    /** Redraws whatever windows are open. */
+    refresh() { this.hideTooltip(); if (this.isOpen('inventory-panel')) this.drawBag(); if (this.isOpen('skill-tree-panel')) this.drawSkills(); if (this.mode === 'shop' && this.source) this.drawShop(this.source); }
+
+    // ── Tooltips ───────────────────────────────────────────────────────────
+    private tip(html: string, e: MouseEvent) { const t = $('game-tooltip'); t.innerHTML = html; t.hidden = false; this.moveTip(e); }
+    private moveTip(e: MouseEvent) {
+        const t = $('game-tooltip'); if (t.hidden) return;
+        const r = t.getBoundingClientRect(), x = e.clientX + 18 + r.width > innerWidth ? e.clientX - r.width - 14 : e.clientX + 18;
+        t.style.left = `${Math.max(6, x)}px`; t.style.top = `${Math.max(6, Math.min(innerHeight - r.height - 6, e.clientY + 14))}px`;
+    }
+    hideTooltip() { $('game-tooltip').hidden = true; }
+    private statLine(it: Item) {
+        if (it.type === 'weapon') { const c = weaponClass(it); return `${it.value} damage · ${(1 / c.speed).toFixed(1)} attacks per second · ${c.kind}`; }
+        if ((EQUIP_TYPES as readonly string[]).includes(it.type)) return `${it.value} armor`;
+        return '';
+    }
+    private itemHtml(it: Item, note = '') {
+        const one = (i: Item, tag = '') => `<div class="tt-card">${tag ? `<em>${tag}</em>` : ''}<h4 class="r-${i.rarity}">${esc(i.name)}${i.temper ? ` +${i.temper}` : ''}</h4><p class="tt-type">${i.id === 'gold_pile' ? 'Gold' : TYPE_NAME[i.type] || ''}</p>${this.statLine(i) ? `<p class="tt-stat">${this.statLine(i)}</p>` : ''}${(i.affixes || []).map(a => `<p class="tt-affix">${esc(a.label)}</p>`).join('')}<p class="tt-desc">${esc(i.desc)}</p>`;
+        const slot = (EQUIP_TYPES as readonly string[]).includes(it.type) ? it.type as EquipSlot : null, cur = slot && this.game.player.equipment[slot];
+        let diff = '';
+        if (slot && cur !== it) { const d = it.value - (cur?.value || 0); diff = `<p class="tt-diff ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d > 0 ? `▲ ${d} better than` : d < 0 ? `▼ ${-d} worse than` : 'Same as'} ${cur ? 'equipped' : 'nothing'}</p>`; }
+        return `${one(it)}${diff}${note ? `<p class="tt-note">${note}</p>` : ''}</div>${cur && cur !== it ? `${one(cur, 'Equipped')}</div>` : ''}`;
+    }
+    private abilityHtml(kind: 'melee' | 'spell', id: string, extra = '') {
+        const a = kind === 'melee' ? MELEE_ABILITY_DB[id] : SPELL_DB[id]; if (!a) return '';
+        return `<div class="tt-card"><h4>${a.icon} ${esc(a.name)}</h4><p class="tt-stat">${a.damage && (kind === 'melee' || ['projectile', 'aoe'].includes(SPELL_DB[id].type)) ? `${a.damage} base damage · ` : ''}${a.cooldown}s cooldown</p><p class="tt-desc">${esc(a.desc)}</p>${extra}</div>`;
+    }
+
+    // ── Inventory ──────────────────────────────────────────────────────────
+    private cell(it: Item | null, cls = '', note?: string) {
+        const c = el('div', `item-slot ${cls} ${it ? `r-${it.rarity}` : 'empty'}`);
+        if (it) {
+            c.append(icon(it.image, it.icon)); if (it.affixes?.length) c.append(el('u', '', '✦'.repeat(it.affixes.length)));
+            c.onmouseenter = e => this.tip(this.itemHtml(it, note), e); c.onmouseleave = () => this.hideTooltip();
+        }
+        return c;
+    }
+    private bagSig() { const p = this.game.player; return `${p.name}|${p.inventory.map(i => i?.id).join()}|${EQUIP_TYPES.map(t => p.equipment[t]?.id).join()}|${p.level}|${p.ac}|${p.stats.hp}|${this.game.roster.filter(c => !c.downed).length}`; }
+    private drawBag() {
+        const { game: g } = this, p = g.player; this.bagKey = this.bagSig(); $('inv-title').textContent = `${p.name}'s pack`;
+        const eq = $('equip-slots'); eq.innerHTML = '';
+        for (const t of EQUIP_TYPES) {
+            const it = p.equipment[t], c = this.cell(it, 'equip-slot', 'Click to take off'); if (!it) { c.append(el('span', 'ico ghost', SLOT_ICON[t])); c.title = TYPE_NAME[t]; }
+            c.onclick = () => { if (it && !p.unequip(t)) g.log('Inventory full!'); this.refresh(); }; eq.append(c);
+        }
+        const s = p.stats, rows: [string, string][] = [['Damage', String(Math.round(p.weaponDamage))], ['Armor', String(p.ac)], ['Blocked', `${Math.round(p.mitigation * 100)}%`], ['Critical', `${Math.round(p.critChance * 100)}%`]];
+        if (s.spell) rows.push(['Spell power', `+${s.spell}%`]); if (s.lifesteal) rows.push(['Lifesteal', `${s.lifesteal}%`]); if (s.speed) rows.push(['Speed', `+${s.speed}%`]); if (s.regen) rows.push(['Regen', `${s.regen}/s`]); if (s.thorns) rows.push(['Thorns', String(s.thorns)]); if (s.gold) rows.push(['Gold find', `+${s.gold}%`]);
+        $('hero-stats').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+
+        const grid = $('inventory-grid'), sell = this.mode === 'shop'; grid.innerHTML = '';
+        p.inventory.forEach((it, i) => {
+            const c = this.cell(it, this.sel === i ? 'selected' : '', sell && it ? `Click to sell for ${this.sellPrice(it)} gold` : it ? 'Click twice or right-click to use' : '');
+            c.onclick = () => {
+                if (sell) { if (it) this.sell(i); return; }
+                if (this.sel === i) { this.sel = -1; p.useItem(i, g); this.after(); return; }
+                if (this.sel >= 0) { [p.inventory[i], p.inventory[this.sel]] = [p.inventory[this.sel], p.inventory[i]]; this.sel = -1; } else if (it) this.sel = i;
+                this.drawBag();
+            };
+            c.oncontextmenu = e => { e.preventDefault(); if (!it) return; if (sell) this.sell(i); else { this.sel = -1; p.useItem(i, g); this.after(); } };
+            grid.append(c);
+        });
+        const act = $('inv-actions'); act.innerHTML = '';
+        const it = this.sel >= 0 ? p.inventory[this.sel] : null, take = () => { const x = p.inventory[this.sel]!; p.inventory[this.sel] = null; this.sel = -1; return x; };
+        if (it && !sell) {
+            const verb = (EQUIP_TYPES as readonly string[]).includes(it.type) ? 'Equip' : it.type === 'potion' ? 'Drink' : it.type === 'spellbook' ? 'Learn' : 'Look at';
+            act.append(button(verb, () => { const i = this.sel; this.sel = -1; p.useItem(i, g); this.after(); }));
+            for (const c of g.roster) if (c !== p && !c.downed) act.append(button(`Give to ${c.name.split(' ')[0]}`, () => { if (!c.inventory.includes(null)) { g.log(`${c.name}'s pack is full!`); return; } c.addItem(take()); audio.play('equip'); this.drawBag(); }));
+            if (this.mode === 'loot' && this.source) act.append(button('Put in chest', () => { this.source!.inventory!.push(take()); this.drawBag(); this.drawLoot(this.source!); }));
+            act.append(button('Drop', () => { g.drop(p.x, p.y, take(), 70); this.drawBag(); }));
+        } else {
+            act.append(button('Sort', () => { p.inventory = [...p.inventory.filter(Boolean).sort((a, b) => byType(a!, b!) || b!.value - a!.value), ...p.inventory.filter(x => !x)]; this.sel = -1; this.drawBag(); }));
+            if (sell) act.append(button('Sell gear worse than equipped', () => {
+                let n = 0, total = 0; p.inventory.forEach((x, i) => { if (x && (EQUIP_TYPES as readonly string[]).includes(x.type) && !x.affixes?.length && x.value <= (p.equipment[x.type as EquipSlot]?.value || 0)) { total += this.sellPrice(x); this.sell(i, true); n++; } });
+                g.log(n ? `Sold ${n} items for ${total} gold.` : 'Nothing worse than what you are wearing.'); audio.play(n ? 'coin' : 'deny'); this.refresh();
+            }));
+        }
+        $('inv-hint').textContent = sell ? 'Click an item to sell it. The merchant will sell it back for the same price.' : 'Click to pick up, click again to use. Right-click uses at once.';
+    }
+    private after() { if (this.isOpen('inventory-panel')) this.drawBag(); }
+
+    // ── People and things you can talk to ──────────────────────────────────
+    private begin(e: Entity, mode: NonNullable<UI['mode']>, title: string) { this.source = e; this.mode = mode; $('int-title').textContent = title; $('int-body').innerHTML = ''; $('interaction-panel').className = `window parchment ${mode}`; $('game-view').classList.toggle('shopping', mode === 'shop'); this.open('interaction-panel'); this.game.setPause('talk', mode !== 'loot'); this.hideTooltip(); this.sel = -1; this.after(); return $('int-body'); }
+    checkDistance() { const s = this.source; if (s && Math.hypot(s.x - this.game.player.x, s.y - this.game.player.y) > 300) this.close('interaction-panel'); }
+
+    openMerchant(e: Entity) {
+        const b = this.begin(e, 'talk', e.name), say = el('p', 'speech'); say.textContent = e.god ? 'Everything that was, is, or will be forged. Take what you like.' : MERCHANT_DIALOGUES[Math.floor(Math.random() * MERCHANT_DIALOGUES.length)];
+        const q = el('div', 'quest-box'), draw = () => { q.innerHTML = ''; this.drawQuest(q, true, draw); }; draw();
+        const row = el('div', 'row'); row.append(button('View merchandise', () => { if (e.god) e.inventory = e.inventory!.length ? e.inventory : Level.godStock(); this.openShop(e); }, 'btn big'), button('Improve my gear', () => { this.begin(e, 'forge', `${e.name}'s forge`); this.drawForge(e); }, 'btn big'), button('Farewell', () => this.close('interaction-panel'), 'btn'));
+        b.append(say, q, row);
+    }
+    private drawQuest(box: HTMLElement, atMerchant: boolean, redraw: () => void) {
+        const { game: g } = this, q: Quest | null = g.quest; if (!q) { box.append(el('p', '', 'No quest at the moment.')); return; }
+        box.append(el('div', '', `<h4>${esc(q.name)}</h4><p>${esc(q.desc)}</p><div class="bar quest"><i style="width:${q.progress / q.target * 100}%"></i><span>${q.progress} / ${q.target}</span></div><p class="reward">Reward: ${q.reward} skill point${q.reward > 1 ? 's' : ''}</p>`));
+        if (!atMerchant) { box.append(el('p', 'hint', q.completed ? 'Done! Visit any merchant to claim it.' : 'Merchants hand out rewards and new quests.')); return; }
+        if (q.completed) box.append(button('Claim reward', () => { g.claimQuest(); redraw(); }, 'btn big'));
+        else box.append(button(`Ask for another (${g.rerollCost} gold)`, () => { g.rerollQuest(); redraw(); }));
+    }
+
+    /** Spend gold on what you already wear: a sure upgrade, or new bonus stats at random. */
+    private drawForge(e: Entity) {
+        const { game: g } = this, p = g.player, b = $('int-body'); b.innerHTML = ''; this.hideTooltip();
+        b.append(el('p', 'purse', `Your gold: <b>${g.isSandbox ? '∞' : g.gold.toLocaleString()}</b>`), el('p', 'hint', 'Tempering makes an item stronger for good. Reforging replaces its bonus stats with new ones.'));
+        const list = el('div', 'col'); b.append(list);
+        const pay = (cost: number, run: () => void) => { if (!g.isSandbox) { if (g.gold < cost) { this.toast('Not enough gold'); audio.play('deny'); return; } g.gold -= cost; } run(); p.recalc(); audio.play('equip'); audio.play('level', 0.4); this.drawForge(e); };
+        for (const t of EQUIP_TYPES) {
+            const it = p.equipment[t]; if (!it) continue;
+            const w = el('div', 'ware forge'), a = el('div', '', `<b class="r-${it.rarity}">${esc(it.name)}${it.temper ? ` +${it.temper}` : ''}</b><span>${this.statLine(it)}</span>`), c1 = temperCost(it), c2 = reforgeCost(it, g.currentDepth);
+            const full = (it.temper || 0) >= MAX_TEMPER, b1 = button(full ? 'Perfect' : `Temper: +${temperGain(it)} for ${c1} gold`, () => pay(c1, () => temper(it))), b2 = button(`Reforge: ${c2} gold`, () => pay(c2, () => reforge(it, g.currentDepth))); b1.disabled = full || (!g.isSandbox && g.gold < c1); b2.disabled = !g.isSandbox && g.gold < c2;
+            w.append(this.cell(it), a, b1, b2); list.append(w);
+        }
+        list.append(button('Back', () => this.openMerchant(e)));
+    }
+
+    private price(it: Item, god = false) { return god || this.game.isSandbox ? 0 : (it as any).soldFor ?? Math.ceil(it.price * (1 + this.game.currentDepth * 0.05)); }
+    private sellPrice(it: Item) { return Math.max(1, Math.floor(it.price * 0.25)); }
+    private filter = 'all'; private query = '';
+    private openShop(e: Entity) {
+        this.filter = 'all'; this.query = ''; this.begin(e, 'shop', e.god ? 'Everything, free of charge' : `${e.name}'s wares`);
+        if (!this.isOpen('inventory-panel')) this.open('inventory-panel'); this.sel = -1; this.drawBag(); this.drawShop(e);
+    }
+    private drawShop(e: Entity) {
+        const { game: g } = this, b = $('int-body'); b.innerHTML = '';
+        const bar = el('div', 'filters'); for (const t of ['all', 'weapon', 'helmet', 'chestplate', 'leggings', 'boots', 'potion', 'spellbook']) { const n = t === 'all' ? e.inventory!.length : e.inventory!.filter(i => i.type === t).length; if (!n && t !== 'all') continue; const x = button(t === 'all' ? 'All' : TYPE_NAME[t], () => { this.filter = t; this.drawShop(e); }, `chip ${this.filter === t ? 'on' : ''}`); bar.append(x); }
+        const purse = el('p', 'purse', `Your gold: <b>${g.isSandbox ? '∞' : g.gold.toLocaleString()}</b>`); b.append(purse, bar);
+        const grid = el('div', 'merchant-grid');
+        const fill = () => {
+            const q = this.query.toLowerCase(), list = e.inventory!.filter(i => (this.filter === 'all' || i.type === this.filter) && (!q || i.name.toLowerCase().includes(q)));
+            grid.innerHTML = ''; let shown = 0;
+            // The God Merchant sells over a thousand things, so they are added a page at a time.
+            const more = () => { list.slice(shown, shown + 60).forEach(it => grid.append(this.ware(e, it))); shown += 60; };
+            more(); grid.onscroll = () => { if (shown < list.length && grid.scrollTop + grid.clientHeight > grid.scrollHeight - 200) more(); };
+            if (!list.length) grid.append(el('p', 'hint', 'Nothing here.'));
+        };
+        if (e.inventory!.length > 40) { const i = el('input', 'search'); i.type = 'text'; i.placeholder = 'Search'; i.value = this.query; i.oninput = () => { this.query = i.value; fill(); }; i.onkeydown = k => { if (k.key === 'Escape') this.closeAll(); }; bar.append(i); }
+        fill(); b.append(grid);
+    }
+    private ware(e: Entity, it: Item) {
+        const { game: g } = this, cost = this.price(it, e.god), w = el('div', `ware ${cost > g.gold ? 'dear' : ''}`), c = this.cell(it, '', cost ? `Costs ${cost} gold` : 'Free'), t = el('div', '', `<b class="r-${it.rarity}">${esc(it.name)}</b><span>${cost ? `🪙 ${cost.toLocaleString()}` : 'Free'}</span>`);
+        w.onclick = () => {
+            if (cost > g.gold) { g.log('Not enough gold!'); this.toast('Not enough gold'); audio.play('deny'); return; }
+            const bought = { ...it }; delete (bought as any).soldFor;
+            if (!g.player.addItem(bought)) { g.log('Inventory full!'); this.toast('Your pack is full'); audio.play('deny'); return; }
+            if (!g.isSandbox) g.gold -= cost; audio.play('coin'); g.log(`Bought ${it.name}.`);
+            if (!e.god) e.inventory!.splice(e.inventory!.indexOf(it), 1);
+            this.drawBag(); if (!e.god) this.drawShop(e);
+        };
+        w.append(c, t); return w;
+    }
+    private sell(i: number, quiet = false) {
+        const { game: g } = this, p = g.player, it = p.inventory[i]; if (!it || this.mode !== 'shop') return;
+        const got = this.sellPrice(it); p.inventory[i] = null; if (!g.isSandbox) g.gold += got;
+        if (this.source && !this.source.god) this.source.inventory!.push({ ...it, soldFor: got } as Item);
+        if (quiet) return; g.log(`Sold ${it.name} for ${got} gold.`); audio.play('coin'); this.refresh();
+    }
+
+    openLoot(e: Entity) { this.begin(e, 'loot', e.isCorpse ? 'Remains' : e.isSpecial ? 'Vault treasure' : 'Dungeon cache'); this.drawLoot(e); }
+    private drawLoot(e: Entity) {
+        const { game: g } = this, b = $('int-body'); b.innerHTML = '';
+        const take = (it: Item) => {
+            if (it.id === 'gold_pile') g.addGold(it.value); else if (!g.player.addItem(it)) { g.log('Inventory full!'); this.toast('Your pack is full'); audio.play('deny'); return false; }
+            e.inventory!.splice(e.inventory!.indexOf(it), 1); if (it.id !== 'gold_pile') { g.log(`Took ${it.name}.`); audio.play('pickup'); } return true;
+        };
+        const done = () => { this.hideTooltip(); this.after(); if (!e.inventory!.length) { if (e.isCorpse) e.dead = true; this.close('interaction-panel'); } else this.drawLoot(e); };
+        if (!e.inventory!.length) { b.append(el('p', 'hint', 'Empty.')); return; }
+        const grid = el('div', 'merchant-grid');
+        for (const it of e.inventory!) { const w = el('div', 'ware'); w.append(this.cell(it, '', 'Click to take'), el('div', '', `<b class="r-${it.rarity}">${esc(it.name)}</b><span>${this.statLine(it) || (it.id === 'gold_pile' ? 'Gold' : TYPE_NAME[it.type])}</span>`)); w.onclick = () => { take(it); done(); }; grid.append(w); }
+        const all = button(`Take all (${keyLabel(g.keyBinds.interact)})`, () => { for (const it of [...e.inventory!]) if (!take(it)) break; done(); }, 'btn big'); all.id = 'take-all'; b.append(grid, all);
+    }
+
+    openRecruit(e: Entity) {
+        const t = COMPANION_TEMPLATES.find(c => c.role === e.role), b = this.begin(e, 'recruit', e.name), say = el('p', 'speech');
+        say.textContent = e.story; const row = el('div', 'col'); b.append(el('p', 'role', `${esc(e.icon || '')} ${esc(e.role)} · ${e.maxHp} health`), say, row);
+        t?.dialogueOptions.forEach(o => row.append(button(o.label, () => { say.textContent = o.response; audio.play('ui'); }, 'btn')));
+        row.append(button('Join me.', () => { if (this.game.recruit(e)) this.close('interaction-panel'); else say.textContent = '“You already travel with three. There is no room for me.”'; }, 'btn big'), button('Not now.', () => this.close('interaction-panel'), 'btn'));
+    }
+    openChoice(e: Entity, title: string, text: string, options: { label: string; run: () => void }[]) {
+        const b = this.begin(e, 'choice', title.replace(/✨/g, '').trim()), col = el('div', 'col'); b.append(el('p', 'speech', esc(text)), col);
+        options.forEach(o => col.append(button(o.label, () => { this.close('interaction-panel'); o.run(); }, 'btn')));
+    }
+    /** Lets the interact key confirm the open loot window. */
+    confirmLoot() { if (this.mode !== 'loot') return false; const b = document.getElementById('take-all'); if (b) b.click(); else this.close('interaction-panel'); return true; }
+
+    // ── Skills ─────────────────────────────────────────────────────────────
+    private drawSkills() {
+        const { game: g } = this, p = g.player, body = $('skill-body'); body.innerHTML = ''; body.className = this.tab; this.hideTooltip();
+        $('skill-title').textContent = `${p.name}'s skills`; $('skill-points-display').textContent = String(g.skillPoints);
+        document.querySelectorAll<HTMLElement>('#skill-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === this.tab));
+        if (this.tab !== 'book') this.picked = null; $('game-view').classList.toggle('assigning', this.tab === 'book');
+        if (this.tab === 'quest') { const q = el('div', 'quest-box'); this.drawQuest(q, false, () => 0); body.append(q); return; }
+        if (this.tab === 'book') { this.drawBook(body); return; }
+        const kind = this.tab, tree = kind === 'melee' ? MELEE_SKILL_TREE : SPELL_SKILL_TREE, rows = kind === 'melee' ? 4 : 3, CW = 165, RH = kind === 'melee' ? 98 : 124;
+        const X = (n: { x: number }) => (n.x - 0.5) * CW, Y = (n: { y: number }) => (n.y - 0.5) * RH;
+        const box = el('div', 'tree'); box.style.cssText = `width:${CW * 4}px;height:${RH * rows}px`;
+        let lines = '';
+        for (const n of Object.values(tree)) for (const r of n.requires) { const a = tree[r].gridPos, b = n.gridPos, on = p.unlockedSkills.has(r); lines += `<path d="M${X(a)} ${Y(a)} C ${X(a)} ${Y(a) + 50}, ${X(b)} ${Y(b) - 50}, ${X(b)} ${Y(b)}" class="${on ? 'on' : ''}"/>`; }
+        box.innerHTML = `<svg width="${CW * 4}" height="${RH * rows}">${lines}</svg>`;
+        for (const n of Object.values(tree)) {
+            const has = p.unlockedSkills.has(n.id) || (kind === 'spell' && p.learnedSpells.has(n.id)), ok = n.requires.every(r => p.unlockedSkills.has(r)), can = !has && ok && g.skillPoints >= n.cost;
+            const d = el('button', `node ${has ? 'has' : can ? 'can' : 'locked'}`, `<span>${n.icon}</span><b>${esc(n.name)}</b><small>${has ? 'Learned' : ok ? `${n.cost} point${n.cost > 1 ? 's' : ''}` : 'Locked'}</small>`);
+            d.style.left = `${X(n.gridPos)}px`; d.style.top = `${Y(n.gridPos)}px`;
+            const why = has ? '' : !ok ? `<p class="tt-diff down">Needs ${n.requires.filter(r => !p.unlockedSkills.has(r)).map(r => tree[r].name).join(', ')}</p>` : g.skillPoints < n.cost ? '<p class="tt-diff down">Not enough skill points</p>' : '<p class="tt-diff up">Click to learn</p>';
+            d.onmouseenter = e => this.tip(this.abilityHtml(kind, n.id, why), e); d.onmouseleave = () => this.hideTooltip();
+            d.onclick = () => { if (!has && p.unlockSkill(n.id, kind, g)) { this.toast(`${n.icon} ${n.name} learned`); this.drawSkills(); } }; box.append(d);
+        }
+        body.append(box);
+    }
+    private drawBook(body: HTMLElement) {
+        const p = this.game.player; body.append(el('p', 'hint', this.picked ? 'Now click a slot on the bar below, or press its key.' : 'Pick a spell or ability, then a slot on the bar below. Right-click a slot to clear it.'));
+        const add = (title: string, kind: 'spell' | 'melee', ids: string[]) => {
+            const g = el('div', 'book-grid'); body.append(el('h4', '', title), g);
+            for (const id of ids) {
+                const a = kind === 'spell' ? SPELL_DB[id] : MELEE_ABILITY_DB[id]; if (!a) continue;
+                const on = kind === 'spell' ? p.hotbar.includes(id) : Object.values(p.meleeSlots).includes(id), b = el('button', `spell ${on ? 'on' : ''} ${this.picked?.id === id ? 'selected' : ''}`, `<span>${a.icon}</span>${esc(a.name)}`); b.style.setProperty('--c', a.color);
+                b.onmouseenter = e => this.tip(this.abilityHtml(kind, id), e); b.onmouseleave = () => this.hideTooltip(); b.onclick = () => { this.picked = this.picked?.id === id ? null : { kind, id }; this.drawSkills(); }; g.append(b);
+            }
+            if (!g.children.length) g.append(el('p', 'hint', 'None yet. Learn them with skill points or from spellbooks.'));
+        };
+        add('Spells', 'spell', [...p.learnedSpells]); add('Melee abilities', 'melee', [...p.unlockedSkills].filter(id => id !== 'basic_attack' && MELEE_SKILL_TREE[id]));
+    }
+    private assign(i: number) {
+        const { picked } = this, p = this.game.player; if (!picked) return;
+        if (picked.kind === 'melee' !== i < 4) { this.toast(picked.kind === 'melee' ? 'Abilities go in the left four slots' : 'Spells go in the right eight slots'); audio.play('deny'); return; }
+        // If it is already on the bar, the two slots trade places.
+        if (i < 4) { const k = `melee${i + 1}`, old = Object.keys(p.meleeSlots).find(s => p.meleeSlots[s] === picked.id); if (old) p.meleeSlots[old] = p.meleeSlots[k]; p.meleeSlots[k] = picked.id; }
+        else { const n = i - 4, old = p.hotbar.indexOf(picked.id); if (old >= 0) p.hotbar[old] = p.hotbar[n]; p.hotbar[n] = picked.id; }
+        this.picked = null; audio.play('equip'); this.drawSkills();
+    }
+    /** With a spell picked in the spellbook, pressing a slot key puts it there. */
+    tryBindKey(code: string) {
+        if (!this.picked) return false;
+        const k = this.game.keyBinds, i = [...Array(12).keys()].find(n => k[n < 4 ? `melee${n + 1}` : `spell${n - 3}`] === code);
+        if (i === undefined) return false; this.assign(i); return true;
+    }
+
+    // ── The end ────────────────────────────────────────────────────────────
+    private end(title: string, text: string, cls: string, actions: HTMLElement[]) {
+        const { run: r, hero, currentDepth } = this.game; this.closeAll(); $('end-title').textContent = title; $('end-text').textContent = text; $('end-screen').className = cls;
+        $('end-stats').innerHTML = ([['Floor', currentDepth], ['Level', hero.level], ['Kills', r.kills], ['Guardians', r.bosses], ['Gold found', r.gold.toLocaleString()], ['Time', this.clock(r.time)]] as const).map(([k, v]) => `<div><b>${v}</b>${k}</div>`).join('');
+        $('end-actions').replaceChildren(...actions); $('end-screen').hidden = false;
+    }
+    showDeath() {
+        const s = this.game.isSandbox ? null : loadSave(), a: HTMLElement[] = [];
+        if (s) a.push(button(`RETURN TO FLOOR ${s.currentDepth}`, () => reboot('load'), 'menu-btn primary'));
+        a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn'), button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a);
+    }
+    showVictory() {
+        this.game.setPause('victory', true);
+        this.end('THE DUNGEON IS BROKEN', 'The last guardian has fallen, but the stairs keep going down...', 'victory', [button('DESCEND FURTHER', () => { $('end-screen').hidden = true; this.game.setPause('victory', false); }, 'menu-btn primary'), button('SAVE & REST', () => { this.game.save(); reboot('home'); }, 'menu-btn quiet')]);
+    }
+}

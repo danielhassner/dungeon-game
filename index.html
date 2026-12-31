@@ -1,306 +1,169 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Baldur's Gate: Forbidden Dungeon</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=MedievalSharp&family=Pirata+One&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="./torch.svg" type="image/svg+xml" />
 </head>
-
 <body>
   <div id="app">
-    <!-- Color Picker Overlay (Phase 10) -->
-    <div id="color-picker-overlay" style="display: none;">
-      <div id="color-wheel-wrapper">
-        <h2 class="glow">SELECT THY AURA</h2>
-        <canvas id="color-wheel-canvas" width="300" height="300"></canvas>
-        <div id="color-preview-ring">
-          <div id="color-swatch-preview"></div>
-          <span id="color-hex-display">#f39c12</span>
-        </div>
-        <div class="color-picker-actions">
-          <button id="color-back-btn" class="menu-btn stone-texture">GO BACK</button>
-          <button id="color-confirm-btn" class="menu-btn stone-texture">DESCEND</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 3D Home Screen -->
+    <!-- Home -->
     <div id="home-view">
-      <div class="dungeon-container">
-        <div class="ceiling"></div>
-        <div class="wall wall-left"></div>
-        <div class="wall wall-right"></div>
-        <div class="floor"></div>
-        <div class="back-wall"></div>
-      </div>
-      <div class="environmental-layer">
-        <div class="torch left-torch"><img src="/torch.svg" alt="torch" />
-          <div class="torch-glow"></div>
-        </div>
-        <div class="torch right-torch"><img src="/torch.svg" alt="torch" />
-          <div class="torch-glow"></div>
-        </div>
-        <div class="skeleton-container"><img src="/skeleton.svg" alt="skeleton" class="skeleton" /></div>
-        <div id="bat-container"></div>
-      </div>
+      <canvas id="hall-canvas"></canvas>
+      <div class="torch left-torch"><img src="./torch.svg" alt="" /><div class="torch-glow"></div></div>
+      <div class="torch right-torch"><img src="./torch.svg" alt="" /><div class="torch-glow"></div></div>
+      <div class="skeleton-container"><img src="./skeleton.svg" alt="" class="skeleton" /></div>
+      <div id="bat-container"></div>
       <div class="vignette"></div>
       <main class="home-screen">
         <header class="game-title">
-          <h1 class="glow">THE FORBIDDEN</h1>
+          <h1>THE FORBIDDEN</h1>
           <h2 class="sub-title">DUNGEON</h2>
         </header>
         <nav class="menu">
-          <button id="start-btn" class="menu-btn stone-texture">START ADVENTURE</button>
-          <button id="sandbox-btn" class="menu-btn stone-texture">SANDBOX MODE</button>
-          <button id="load-btn" class="menu-btn stone-texture">LOAD SAGA</button>
-          <button id="controls-btn" class="menu-btn stone-texture">CONTROLS</button>
-          <button id="quit-btn" class="menu-btn stone-texture">ABANDON QUEST</button>
+          <button id="load-btn" class="menu-btn primary" hidden>CONTINUE SAGA<small id="save-info"></small></button>
+          <button id="start-btn" class="menu-btn">START ADVENTURE</button>
+          <button id="sandbox-btn" class="menu-btn">SANDBOX MODE</button>
+          <button id="controls-btn" class="menu-btn">CONTROLS &amp; SETTINGS</button>
+          <button id="quit-btn" class="menu-btn quiet" hidden>ABANDON QUEST</button>
         </nav>
+        <p id="records"></p>
       </main>
     </div>
 
-    <!-- RPG Game View -->
-    <div id="game-view" style="display: none;">
-      <canvas id="game-canvas"></canvas>
-
-      <!-- Right Sidebar (Character Stats) -->
-      <aside class="sidebar sidebar-right">
-        <div class="portrait-container">
-          <div class="character-portrait active">
-            <div class="hp-border"></div>
-            <img src="https://api.dicebear.com/7.x/avataaars/svg?seed=adventurer" alt="Player" />
-          </div>
-          <div class="stat-panel parchment">
-            <h3 id="stat-name">The Traveler</h3>
-            <p id="stat-level">Level: 1</p>
-            <div class="xp-container">
-              <div id="xp-bar"></div>
-            </div>
-            <p id="stat-ac">AC: 10</p>
-            <p id="stat-xp-val">XP: 0</p>
-            <p id="gold-count">Gold: 0</p>
+    <!-- Hero creation -->
+    <div id="color-picker-overlay" hidden>
+      <div id="color-wheel-wrapper">
+        <h2>SELECT THY AURA</h2>
+        <div class="picker-row">
+          <canvas id="color-wheel-canvas" width="300" height="300"></canvas>
+          <div class="hero-preview">
+            <canvas id="hero-preview-canvas" width="360" height="440"></canvas>
+            <span id="color-hex-display">#f39c12</span>
           </div>
         </div>
-        <div id="party-hud"></div>
+        <label class="name-field">Thy name <input id="hero-name" type="text" maxlength="20" placeholder="The Traveler" autocomplete="off" spellcheck="false" /></label>
+        <div class="color-picker-actions">
+          <button id="color-back-btn" class="menu-btn quiet">GO BACK</button>
+          <button id="color-confirm-btn" class="menu-btn primary">DESCEND</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game -->
+    <div id="game-view" hidden>
+      <canvas id="game-canvas"></canvas>
+      <div id="hurt-vignette"></div>
+
+      <section id="hero-plate">
+        <canvas id="portrait" width="144" height="144"></canvas>
+        <div class="plate-body">
+          <div class="plate-top"><b id="stat-name"></b><span id="stat-level"></span></div>
+          <div class="bar hp"><i id="hp-bar"></i><span id="hp-text"></span></div>
+          <div class="bar xp"><i id="xp-bar"></i></div>
+          <div class="plate-stats"><span id="stat-ac" title="Armor class: absorbs part of every hit"></span><span id="gold-count"></span><span id="stat-sp"></span></div>
+        </div>
+      </section>
+      <div id="status-row"></div>
+      <div id="party-hud"></div>
+
+      <div id="boss-bar" hidden><b id="boss-name"></b><div class="bar boss"><i id="boss-hp"></i></div></div>
+      <div id="toasts"></div>
+      <div id="pause-note" hidden>PAUSED<small id="pause-key"></small></div>
+
+      <aside id="map-corner">
+        <canvas id="mini-map-canvas" width="380" height="300"></canvas>
+        <div id="stat-depth"></div>
+        <div id="quest-tracker"><b id="qt-name"></b><div class="bar quest"><i id="qt-bar"></i><span id="qt-text"></span></div></div>
       </aside>
 
-      <!-- Bottom Bar (Actions & Logs) -->
-      <footer class="bottom-bar">
-        <div id="message-log" class="parchment">
-          <div id="log-content">Your saga unfolds...</div>
-        </div>
-      </footer>
+      <div id="message-log"></div>
 
-      <!-- Floating HP HUD -->
-      <div class="top-hud">
-        <div id="hp-bar-container">
-          <div id="hp-bar"></div>
-          <span id="hp-text">100/100</span>
-        </div>
-        <div class="status-indicators">
-          <span id="stat-depth">Depth: 1</span>
-          <span id="inventory-toggle" class="icon-btn" title="Inventory (Tab)">🎒</span>
-        </div>
+      <div id="action-bar">
+        <div id="melee-hotbar"></div>
+        <div id="spell-hotbar"></div>
+        <div id="belt"></div>
+      </div>
+      <div id="menu-buttons">
+        <button id="inventory-toggle"><span>🎒</span></button>
+        <button id="skills-toggle"><span>🌟</span></button>
+        <button id="map-toggle"><span>🗺️</span></button>
+        <button id="menu-toggle"><span>⚙️</span></button>
       </div>
 
-      <!-- Overlays Core -->
-      <div id="spell-hotbar">
-        <div class="hotbar-slot" data-slot="1"></div>
-        <div class="hotbar-slot" data-slot="2"></div>
-        <div class="hotbar-slot" data-slot="3"></div>
-        <div class="hotbar-slot" data-slot="4"></div>
-        <div class="hotbar-slot" data-slot="5"></div>
-        <div class="hotbar-slot" data-slot="6"></div>
-        <div class="hotbar-slot" data-slot="7"></div>
-        <div class="hotbar-slot" data-slot="8"></div>
-      </div>
-
-      <div id="melee-hotbar">
-        <div class="melee-slot" id="melee-slot-0" data-key="Q"></div>
-        <div class="melee-slot" id="melee-slot-1" data-key="F"></div>
-        <div class="melee-slot" id="melee-slot-2" data-key="R"></div>
-        <div class="melee-slot" id="melee-slot-3" data-key="V"></div>
-      </div>
-
-      <div id="game-tooltip" class="parchment tooltip" style="display: none;">
-        <h4 id="tt-name"></h4>
-        <p id="tt-type"></p>
-        <div id="tt-stats"></div>
-        <p id="tt-desc"></p>
-        <div id="tt-price"></div>
-      </div>
-
-      <div id="comparison-tooltip" class="parchment tooltip" style="display: none;">
-        <div class="compare-tag">CURRENTLY EQUIPPED</div>
-        <h4 id="ctt-name"></h4>
-        <p id="ctt-type"></p>
-        <div id="ctt-stats"></div>
-        <p id="ctt-desc"></p>
-      </div>
-
-      <!-- Inventory Panel -->
-      <div id="inventory-panel" class="parchment draggable-window" style="display: none;">
-        <header class="drag-handle">
-          <h3>Inventory</h3>
-          <button class="close-btn" id="close-inventory">X</button>
-        </header>
-        <div id="inventory-grid" class="item-grid"></div>
-        <div class="equipment-section">
-          <div class="equipment-column">
-            <div id="slot-helmet" class="equip-slot" title="Helmet" onclick="game.player.unequip('helmet', game)">🪖
-            </div>
-            <div id="slot-chestplate" class="equip-slot" title="Chestplate"
-              onclick="game.player.unequip('chestplate', game)">🛡️</div>
+      <!-- Inventory -->
+      <div id="inventory-panel" class="window parchment" hidden>
+        <header class="drag-handle"><h3 id="inv-title">Inventory</h3><button class="close-btn" data-close="inventory-panel" aria-label="Close">✕</button></header>
+        <div class="inv-body">
+          <div class="equip">
+            <div id="equip-slots"></div>
+            <dl id="hero-stats"></dl>
           </div>
-          <div class="equipment-column">
-            <div id="slot-leggings" class="equip-slot" title="Leggings" onclick="game.player.unequip('leggings', game)">
-              👖</div>
-            <div id="slot-boots" class="equip-slot" title="Boots" onclick="game.player.unequip('boots', game)">🥾</div>
-          </div>
-          <div class="equipment-column">
-            <div id="slot-weapon" class="equip-slot" title="Weapon Slot" onclick="game.player.unequip('weapon', game)">
-              ⚔️</div>
+          <div>
+            <div id="inventory-grid" class="item-grid"></div>
+            <div id="inv-actions"></div>
           </div>
         </div>
+        <p id="inv-hint" class="hint"></p>
       </div>
 
-      <!-- Skill Tree Panel -->
-      <div id="skill-tree-panel" class="modal-panel parchment draggable-window" style="display: none;">
-        <header class="drag-handle">
-          <h3>Skill Tree</h3>
-          <button class="close-btn" id="close-skill-tree">X</button>
-        </header>
-        <div class="skill-tabs">
-          <button class="menu-btn stone-texture skill-tab active" id="tab-melee">Melee Tree</button>
-          <button class="menu-btn stone-texture skill-tab" id="tab-spell">Spell Tree</button>
-          <button class="menu-btn stone-texture skill-tab" id="tab-quest-view">Active Quest</button>
-          <div class="sp-counter">Skill Points: <span id="skill-points-display">0</span></div>
-        </div>
-        <div id="skill-tree-container" class="skill-grid">
-          <svg id="skill-connections"></svg>
-          <!-- Skill Content -->
-        </div>
-        <div id="quest-tab-content" style="display:none; padding: 20px;">
-          <!-- Populated dynamically -->
-        </div>
+      <!-- Merchant, loot, shrine, companions -->
+      <div id="interaction-panel" class="window parchment" hidden>
+        <header class="drag-handle"><h3 id="int-title"></h3><button class="close-btn" data-close="interaction-panel" aria-label="Close">✕</button></header>
+        <div id="int-body"></div>
       </div>
 
-      <div id="interaction-panel" class="modal-panel parchment draggable-window" style="display:none;">
-        <button id="close-interaction" class="close-btn">&times;</button>
-
-        <!-- Shop Interface -->
-        <div id="shop-ui" style="display:none;">
-          <h2 class="panel-header shop-header drag-handle">💰 MERCHANDISE 💰</h2>
-          <div class="shop-info">
-            <span id="merchant-name">Master Merchant</span>
-            <div class="gold-balance">Your Gold: <span id="shop-gold-count">0</span></div>
-          </div>
-          <div id="shop-content" class="merchant-grid"></div>
+      <!-- Skills, spellbook, quest -->
+      <div id="skill-tree-panel" class="window parchment" hidden>
+        <header class="drag-handle"><h3 id="skill-title">Skills</h3><div class="sp-counter">Skill points: <b id="skill-points-display">0</b></div><button class="close-btn" data-close="skill-tree-panel" aria-label="Close">✕</button></header>
+        <div class="tabs" id="skill-tabs">
+          <button data-tab="melee">Melee</button><button data-tab="spell">Magic</button><button data-tab="book">Spellbook</button><button data-tab="quest">Quest</button>
         </div>
-
-        <!-- Merchant Dialogue Interface -->
-        <div id="dialogue-ui" style="display:none;">
-          <h2 class="panel-header merchant-header drag-handle">📜 A GRIM TALE 📜</h2>
-          <div class="dialogue-container parchment">
-            <p id="dialogue-text">"Welcome, seeker of relics..."</p>
-          </div>
-          
-          <!-- Quest UI Section -->
-          <div id="quest-ui" class="quest-log parchment">
-            <h4 class="quest-title">CURRENT QUEST</h4>
-            <div class="quest-details">
-              <span id="quest-name" class="q-name">Loading...</span>
-              <p id="quest-description" class="q-desc">Quest information here.</p>
-              <div class="quest-progress-container">
-                <div id="quest-progress-bar" class="quest-progress-bar"></div>
-                <span id="quest-progress-text" class="q-progress">0/0</span>
-              </div>
-              <div id="quest-reward" class="q-reward">Reward: 1 SP</div>
-            </div>
-            <div class="quest-actions">
-              <button id="claim-quest-reward-btn" class="menu-btn stone-texture" style="display:none;">CLAIM REWARD</button>
-              <button id="reroll-quest-btn" class="menu-btn stone-texture">REROLL (100G)</button>
-            </div>
-          </div>
-
-          <div class="dialogue-actions">
-            <button id="open-shop-btn" class="menu-btn stone-texture">VIEW MERCHANDISE</button>
-            <button id="dialogue-option-btn" class="menu-btn stone-texture" style="display:none;">OPTION 1</button>
-            <button id="dialogue-option-btn-2" class="menu-btn stone-texture" style="display:none;">OPTION 2</button>
-          </div>
-        </div>
-
-        <!-- Loot Interface -->
-        <div id="loot-ui" style="display:none;">
-          <h2 class="panel-header loot-header drag-handle">📦 DUNGEON CACHE 📦</h2>
-          <div class="loot-info">Searching the remains...</div>
-          <div id="loot-content" class="grid-layout"></div>
-        </div>
+        <div id="skill-body"></div>
       </div>
 
-      <div id="map-panel" class="modal-panel parchment draggable-window" style="display:none;">
-        <header class="drag-handle">
-          <h3>Level Map</h3>
-          <button class="close-btn" id="close-map">X</button>
-        </header>
-        <div class="map-container">
-          <canvas id="map-canvas"></canvas>
-        </div>
+      <!-- Map -->
+      <div id="map-panel" class="window parchment" hidden>
+        <header class="drag-handle"><h3 id="map-title">Map</h3><button class="close-btn" data-close="map-panel" aria-label="Close">✕</button></header>
+        <canvas id="map-canvas"></canvas>
+        <div id="map-legend"></div>
       </div>
 
-      <div id="game-menu" class="modal-panel parchment draggable-window" style="display: none;">
-        <h2 class="panel-header">PAUSED</h2>
+      <!-- Pause menu -->
+      <div id="game-menu" class="window parchment" hidden>
+        <header class="drag-handle"><h3>Paused</h3><button class="close-btn" data-close="game-menu" aria-label="Close">✕</button></header>
         <div class="menu-content">
-          <button id="resume-btn" class="menu-btn stone-texture">CONTINUE PLAYING</button>
-          <button id="game-controls-btn" class="menu-btn stone-texture">CONTROLS</button>
-          <button id="main-menu-btn" class="menu-btn stone-texture">EXIT GAME</button>
+          <button id="resume-btn" class="menu-btn">CONTINUE PLAYING</button>
+          <button id="save-btn" class="menu-btn">SAVE GAME</button>
+          <button id="game-controls-btn" class="menu-btn">CONTROLS &amp; SETTINGS</button>
+          <button id="main-menu-btn" class="menu-btn">SAVE &amp; EXIT</button>
+          <p id="run-stats" class="hint"></p>
         </div>
       </div>
 
-      <div id="death-screen" style="display: none;">
-        <h1 class="death-title">YOU HAVE PERISHED</h1>
-        <p id="death-stats">Level 1 | XP: 0</p>
-        <button id="restart-btn" class="menu-btn stone-texture">RESTART ODYSSEY</button>
-      </div>
-
-      <!-- Mini Map -->
-      <div id="mini-map-container" class="parchment">
-        <canvas id="mini-map-canvas"></canvas>
+      <div id="end-screen" hidden>
+        <h1 id="end-title"></h1>
+        <p id="end-text"></p>
+        <div id="end-stats"></div>
+        <div id="end-actions"></div>
       </div>
     </div>
 
-    <!-- Controls Panel (Accessible from both home and game) -->
-    <div id="controls-panel" class="modal-panel parchment draggable-window" style="display: none;">
-      <header class="drag-handle">
-        <h3>Dungeon Controls</h3>
-        <button class="close-btn" id="close-controls">X</button>
-      </header>
+    <!-- Controls (home and in game) -->
+    <div id="controls-panel" class="window parchment" hidden>
+      <header class="drag-handle"><h3>Controls &amp; Settings</h3><button class="close-btn" id="close-controls" aria-label="Close">✕</button></header>
       <div class="controls-content">
-        <table class="controls-table">
-          <tr data-action="moveUp"><td>Move Up</td><td class="key-bind-val">W</td></tr>
-          <tr data-action="moveDown"><td>Move Down</td><td class="key-bind-val">S</td></tr>
-          <tr data-action="moveLeft"><td>Move Left</td><td class="key-bind-val">A</td></tr>
-          <tr data-action="moveRight"><td>Move Right</td><td class="key-bind-val">D</td></tr>
-          <tr data-action="inventory"><td>Inventory</td><td class="key-bind-val">Tab</td></tr>
-          <tr data-action="map"><td>Map</td><td class="key-bind-val">M</td></tr>
-          <tr data-action="skills"><td>Skill Tree</td><td class="key-bind-val">K</td></tr>
-          <tr data-action="melee1"><td>Melee Ability 1</td><td class="key-bind-val">Q</td></tr>
-          <tr data-action="melee2"><td>Melee Ability 2</td><td class="key-bind-val">F</td></tr>
-          <tr data-action="melee3"><td>Melee Ability 3</td><td class="key-bind-val">R</td></tr>
-          <tr data-action="melee4"><td>Melee Ability 4</td><td class="key-bind-val">V</td></tr>
-          <tr data-action="pause"><td>Pause / Resume</td><td class="key-bind-val">Space</td></tr>
-          <tr><td>Attack</td><td>Left Click</td></tr>
-          <tr><td>Interact</td><td>Right Click</td></tr>
-        </table>
+        <div id="settings-sliders"></div>
+        <p id="bind-msg" class="hint">Click a key to change it.</p>
+        <div id="bind-list"></div>
+        <button id="reset-binds" class="btn">Reset all keys</button>
       </div>
     </div>
+
+    <div id="confirm-box" hidden><div class="parchment"><p id="confirm-text"></p><div class="row"><button id="confirm-no" class="btn">Cancel</button><button id="confirm-yes" class="btn danger"></button></div></div></div>
+    <div id="game-tooltip" class="tooltip" hidden></div>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
-
 </html>

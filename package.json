@@ -1,14 +1,23 @@
 {
   "name": "dungeon-game",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "vite": "^7.3.1"
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@fontsource/medievalsharp": "^6.0.0",
+    "@fontsource/pirata-one": "^6.0.0"
   }
 }

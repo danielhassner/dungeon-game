@@ -1,374 +1,92 @@
-import '../style.css'
-import { Game } from './engine/Game'
+import '@fontsource/pirata-one';
+import '@fontsource/medievalsharp';
+import '../style.css';
+import { audio } from './engine/Audio';
+import { Game, type GameOptions } from './engine/Game';
+import { clearSave, loadRecords, loadSave, loadSettings } from './engine/save';
+import { drawHero } from './render/sprites';
+import { $, confirmBox } from './ui/dom';
+import { drawHall } from './ui/hall';
+import { settings } from './ui/Settings';
 
-document.addEventListener('DOMContentLoaded', () => {
-    let gameInstance: Game | null = null;
+const { master, music, sfx } = loadSettings();
+audio.settings = { master, music, sfx };
+for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => audio.unlock());
+document.addEventListener('visibilitychange', () => { if (document.hidden) document.title = 'The dungeon waits...'; else document.title = "Baldur's Gate: Forbidden Dungeon"; });
 
-    let pendingSandbox = false;
-    let selectedColor = '#f39c12';
-    let isRainbow = false;
+let game: Game | null = null, sandbox = false, color = '#f39c12';
 
-    window.addEventListener('keydown', (e) => {
-        if (e.key === '_') {
-            const overlay = document.getElementById('color-picker-overlay');
-            if (overlay && overlay.style.display !== 'none') {
-                isRainbow = true;
-                selectedColor = 'rainbow';
-            }
-        }
-    });
+// ── Starting a run ─────────────────────────────────────────────────────────
+async function launch(opts: GameOptions) {
+    // The canvas uses these fonts, so they have to be ready before the first frame.
+    await Promise.race([Promise.all([document.fonts.load("20px 'MedievalSharp'"), document.fonts.load("20px 'Pirata One'")]), new Promise(r => setTimeout(r, 1500))]).catch(() => 0);
+    $('home-view').hidden = true; $('color-picker-overlay').hidden = true; $('game-view').hidden = false;
+    game = new Game($<HTMLCanvasElement>('game-canvas'), opts); game.start();
+}
+function drawHome() {
+    const s = loadSave(), r = loadRecords();
+    $('load-btn').hidden = $('quit-btn').hidden = !s;
+    if (s) $('save-info').textContent = `${s.hero.name} · level ${s.hero.level} · floor ${s.currentDepth}`;
+    $('records').textContent = r.depth ? `Deepest floor ${r.depth} · Most kills ${r.kills}${r.victories ? ` · Victories ${r.victories}` : ''}` : '';
+}
+const showPicker = (isSandbox: boolean) => { sandbox = isSandbox; $('home-view').hidden = true; $('color-picker-overlay').hidden = false; setColor('#f39c12'); drawWheel(); };
 
-    const animateRainbow = () => {
-        if (isRainbow && document.getElementById('color-picker-overlay')?.style.display !== 'none') {
-            const time = (Date.now() / 15) % 360;
-            const c = `hsl(${time}, 100%, 50%)`;
-            const swatch = document.getElementById('color-swatch-preview');
-            const hex = document.getElementById('color-hex-display');
-            const ring = document.getElementById('color-preview-ring');
-            if (swatch) swatch.style.background = c;
-            if (hex) hex.textContent = "RAINBOW";
-            if (ring) ring.style.boxShadow = `0 0 30px 8px ${c}, inset 0 0 20px ${c}`;
-            selectedColor = 'rainbow';
-        }
-        requestAnimationFrame(animateRainbow);
-    };
-    requestAnimationFrame(animateRainbow);
+$('start-btn').onclick = () => { if (loadSave()) confirmBox('Starting a new adventure replaces the saga you have saved.', 'Start over', () => showPicker(false)); else showPicker(false); };
+$('sandbox-btn').onclick = () => showPicker(true);
+$('load-btn').onclick = () => { const save = loadSave(); if (save) void launch({ save }); };
+$('controls-btn').onclick = () => settings.open(null);
+$('quit-btn').onclick = () => confirmBox('Abandon your saved saga? It cannot be brought back.', 'Abandon it', () => { clearSave(); drawHome(); });
+$('color-back-btn').onclick = () => { $('color-picker-overlay').hidden = true; $('home-view').hidden = false; };
+$('color-confirm-btn').onclick = () => void launch({ sandbox, color, name: $<HTMLInputElement>('hero-name').value.trim() });
+$('hero-name').onkeydown = e => { if (e.key === 'Enter') $('color-confirm-btn').click(); };
 
-    // ── Color Wheel ────────────────────────────────────────────────────────────
-    const drawColorWheel = () => {
-        const canvas = document.getElementById('color-wheel-canvas') as HTMLCanvasElement;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d')!;
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
-        const radius = cx - 4;
+// ── Aura wheel ─────────────────────────────────────────────────────────────
+const wheel = $<HTMLCanvasElement>('color-wheel-canvas');
+function drawWheel() {
+    const c = wheel.getContext('2d', { willReadFrequently: true })!, m = wheel.width / 2, r = m - 4;
+    c.clearRect(0, 0, wheel.width, wheel.height); c.save(); c.beginPath(); c.arc(m, m, r, 0, 7); c.clip();
+    const hue = c.createConicGradient(0, m, m); for (let i = 0; i <= 12; i++) hue.addColorStop(i / 12, `hsl(${i * 30}, 100%, 50%)`);
+    c.fillStyle = hue; c.fillRect(0, 0, wheel.width, wheel.height);
+    const white = c.createRadialGradient(m, m, 0, m, m, r * 0.8); white.addColorStop(0, '#fff'); white.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = white; c.fillRect(0, 0, wheel.width, wheel.height); c.restore();
+}
+function setColor(col: string) { color = col; if (col !== 'rainbow') { $('color-hex-display').textContent = col; $('color-wheel-wrapper').style.setProperty('--aura', col); } }
+function pickColor(e: PointerEvent) {
+    const r = wheel.getBoundingClientRect(), x = (e.clientX - r.left) * wheel.width / r.width, y = (e.clientY - r.top) * wheel.height / r.height, m = wheel.width / 2;
+    if (Math.hypot(x - m, y - m) > m - 6) return;
+    const d = wheel.getContext('2d')!.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+    setColor(`#${[d[0], d[1], d[2]].map(n => n.toString(16).padStart(2, '0')).join('')}`);
+}
+wheel.onpointerdown = e => { wheel.setPointerCapture(e.pointerId); pickColor(e); wheel.onpointermove = pickColor; };
+wheel.onpointerup = () => { wheel.onpointermove = null; };
+// The old secret: underscore turns you into a walking rainbow.
+window.addEventListener('keydown', e => { if (e.key === '_' && !$('color-picker-overlay').hidden) { e.preventDefault(); setColor('rainbow'); } });
 
-        // Hue ring
-        for (let angle = 0; angle < 360; angle++) {
-            const startAngle = (angle - 1) * Math.PI / 180;
-            const endAngle = (angle + 1) * Math.PI / 180;
-            const gradient = ctx.createRadialGradient(cx, cy, radius * 0.35, cx, cy, radius);
-            gradient.addColorStop(0, `hsla(${angle}, 100%, 50%, 0)`);
-            gradient.addColorStop(1, `hsl(${angle}, 100%, 50%)`);
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.arc(cx, cy, radius, startAngle, endAngle);
-            ctx.closePath();
-            ctx.fillStyle = `hsl(${angle}, 100%, 50%)`;
-            ctx.fill();
-        }
+const preview = $<HTMLCanvasElement>('hero-preview-canvas');
+(function animate(t: number) {
+    if (game) return;
+    requestAnimationFrame(animate);
+    if ($('color-picker-overlay').hidden) return;
+    const c = preview.getContext('2d')!, w = preview.width, h = preview.height, col = color === 'rainbow' ? `hsl(${(t / 15) % 360}, 95%, 60%)` : color;
+    if (color === 'rainbow') { $('color-hex-display').textContent = 'RAINBOW'; $('color-wheel-wrapper').style.setProperty('--aura', col); }
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h);
+    c.fillStyle = 'rgba(0,0,0,.45)'; c.beginPath(); c.ellipse(w / 2, h - 46, 92, 30, 0, 0, 7); c.fill(); c.strokeStyle = col; c.lineWidth = 6; c.beginPath(); c.ellipse(w / 2, h - 46, 112, 38, 0, 0, 7); c.stroke();
+    c.setTransform(5, 0, 0, 5, w / 2, h - 46);
+    drawHero(c, { t: t / 1000, walk: t / 190, moving: true, swing: 0, wind: 0, color: col, flash: false, boss: false }, { role: '', armor: '#7b6248', weapon: 'dagger', weaponColor: '#b4b8c0', helm: false }, 0.5, false, false);
+})(0);
 
-        // White center fade
-        const centerGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * 0.55);
-        centerGrad.addColorStop(0, 'rgba(255,255,255,1)');
-        centerGrad.addColorStop(0.6, 'rgba(255,255,255,0.6)');
-        centerGrad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius * 0.55, 0, Math.PI * 2);
-        ctx.fillStyle = centerGrad;
-        ctx.fill();
+// ── Home screen scenery ────────────────────────────────────────────────────
+const hall = $<HTMLCanvasElement>('hall-canvas'); drawHall(hall);
+window.addEventListener('resize', () => { if (!game) drawHall(hall); });
+window.addEventListener('mousemove', e => { if (game) return; const v = $('home-view').style; v.setProperty('--mx', String(e.clientX / innerWidth - 0.5)); v.setProperty('--my', String(e.clientY / innerHeight - 0.5)); });
+const spawnBat = () => {
+    if (game || $('home-view').hidden || document.hidden) return;
+    const b = new Image(); b.src = './bat.svg'; b.alt = ''; b.className = 'bat'; const s = 22 + Math.random() * 34; b.style.width = `${s}px`; $('bat-container').append(b);
+    const top = 6 + Math.random() * 45, dir = Math.random() < 0.5, duration = 3500 + Math.random() * 3500, fr = Array.from({ length: 9 }, (_, i) => ({ left: `${dir ? -6 + i * 14 : 106 - i * 14}%`, top: `${top + Math.sin(i * 1.7) * 5}%`, transform: `scaleY(${i % 2 ? 0.55 : 1}) scaleX(${dir ? 1 : -1})` }));
+    b.animate(fr, { duration }).onfinish = () => b.remove();
+};
+setInterval(spawnBat, 2600);
 
-        // Dark ring at edge
-        const darkRing = ctx.createRadialGradient(cx, cy, radius * 0.85, cx, cy, radius);
-        darkRing.addColorStop(0, 'rgba(0,0,0,0)');
-        darkRing.addColorStop(1, 'rgba(0,0,0,0.35)');
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.fillStyle = darkRing;
-        ctx.fill();
-    };
-
-    const getColorFromWheel = (canvas: HTMLCanvasElement, x: number, y: number): string => {
-        const ctx = canvas.getContext('2d')!;
-        const pixel = ctx.getImageData(x, y, 1, 1).data;
-        const toHex = (n: number) => n.toString(16).padStart(2, '0');
-        return `#${toHex(pixel[0])}${toHex(pixel[1])}${toHex(pixel[2])}`;
-    };
-
-    const updateColorPreview = (color: string) => {
-        selectedColor = color;
-        const swatch = document.getElementById('color-swatch-preview');
-        const hex = document.getElementById('color-hex-display');
-        const ring = document.getElementById('color-preview-ring');
-        if (swatch) swatch.style.background = color;
-        if (hex) hex.textContent = color;
-        if (ring) ring.style.boxShadow = `0 0 30px 8px ${color}, inset 0 0 20px ${color}`;
-    };
-
-    // ── Game Start Flow ────────────────────────────────────────────────────────
-    const launchGame = (sandbox: boolean, color: string) => {
-        const homeView = document.getElementById('home-view');
-        const colorOverlay = document.getElementById('color-picker-overlay');
-        const gameView = document.getElementById('game-view');
-        const gameCanvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-        const deathScreen = document.getElementById('death-screen');
-
-        if (colorOverlay) colorOverlay.style.display = 'none';
-        if (homeView) homeView.style.display = 'none';
-        if (deathScreen) deathScreen.style.display = 'none';
-
-        if (gameView && gameCanvas) {
-            gameView.style.display = 'block';
-            gameCanvas.width = window.innerWidth;
-            gameCanvas.height = window.innerHeight;
-            gameInstance = new Game(gameCanvas, sandbox, color);
-            gameInstance.start();
-        }
-    };
-
-    const showColorPicker = (sandbox: boolean) => {
-        pendingSandbox = sandbox;
-        const homeView = document.getElementById('home-view');
-        const overlay = document.getElementById('color-picker-overlay');
-
-        if (homeView) {
-            homeView.style.opacity = '0';
-            homeView.style.transition = 'opacity 0.4s ease';
-            setTimeout(() => {
-                homeView.style.display = 'none';
-                if (overlay) {
-                    overlay.style.display = 'flex';
-                    isRainbow = false;
-                    selectedColor = '#f39c12';
-                    updateColorPreview(selectedColor);
-                    drawColorWheel();
-                }
-            }, 400);
-        }
-    };
-
-    // Button wiring
-    document.getElementById('start-btn')?.addEventListener('click', () => showColorPicker(false));
-    document.getElementById('sandbox-btn')?.addEventListener('click', () => showColorPicker(true));
-
-    const portraitContainer = document.querySelector('.portrait-container') as HTMLElement | null;
-    const statPanel = document.querySelector('.stat-panel') as HTMLElement | null;
-    if (portraitContainer && statPanel) {
-        const updatePanel = () => {
-            if (portraitContainer.matches(':hover') || statPanel.matches(':hover')) {
-                statPanel.classList.add('visible');
-            } else {
-                statPanel.classList.remove('visible');
-            }
-        };
-
-        portraitContainer.addEventListener('mouseenter', () => statPanel.classList.add('visible'));
-        portraitContainer.addEventListener('mouseleave', () => setTimeout(updatePanel, 10));
-        statPanel.addEventListener('mouseenter', () => statPanel.classList.add('visible'));
-        statPanel.addEventListener('mouseleave', () => setTimeout(updatePanel, 10));
-    }
-
-    // Color wheel interaction
-    const wheelCanvas = document.getElementById('color-wheel-canvas') as HTMLCanvasElement;
-    let isPicking = false;
-
-    const pickColor = (e: MouseEvent | TouchEvent) => {
-        const canvas = wheelCanvas;
-        if (!canvas) return;
-        const rect = canvas.getBoundingClientRect();
-        let clientX: number, clientY: number;
-        if (e instanceof TouchEvent) {
-            clientX = e.touches[0].clientX;
-            clientY = e.touches[0].clientY;
-        } else {
-            clientX = e.clientX;
-            clientY = e.clientY;
-        }
-        const scaleX = canvas.width / rect.width;
-        const scaleY = canvas.height / rect.height;
-        const x = (clientX - rect.left) * scaleX;
-        const y = (clientY - rect.top) * scaleY;
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
-        const dist = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2);
-        if (dist > cx) return; // outside wheel
-        const color = getColorFromWheel(canvas, Math.round(x), Math.round(y));
-        if (color !== '#000000' && color !== '#ffffff') {
-            isRainbow = false;
-            updateColorPreview(color);
-        }
-    };
-
-    wheelCanvas?.addEventListener('mousedown', (e) => { isPicking = true; pickColor(e); });
-    wheelCanvas?.addEventListener('mousemove', (e) => { if (isPicking) pickColor(e); });
-    window.addEventListener('mouseup', () => { isPicking = false; });
-    wheelCanvas?.addEventListener('touchstart', (e) => { e.preventDefault(); pickColor(e); });
-    wheelCanvas?.addEventListener('touchmove', (e) => { e.preventDefault(); pickColor(e); });
-
-    // Confirm / Back
-    document.getElementById('color-confirm-btn')?.addEventListener('click', () => {
-        launchGame(pendingSandbox, selectedColor);
-    });
-
-    document.getElementById('color-back-btn')?.addEventListener('click', () => {
-        const overlay = document.getElementById('color-picker-overlay');
-        const homeView = document.getElementById('home-view');
-        if (overlay) overlay.style.display = 'none';
-        if (homeView) {
-            homeView.style.display = 'block';
-            homeView.style.opacity = '0';
-            requestAnimationFrame(() => {
-                homeView.style.transition = 'opacity 0.4s ease';
-                homeView.style.opacity = '1';
-            });
-        }
-    });
-
-    // Restart Logic
-    const restartBtn = document.getElementById('restart-btn');
-    restartBtn?.addEventListener('click', () => {
-        window.location.reload(); // Simplest way to restart for now
-    });
-
-    // Controls Toggle Logic
-    const controlsPanel = document.getElementById('controls-panel');
-    const closeControls = document.getElementById('close-controls');
-    const controlsBtn = document.getElementById('controls-btn');
-    const gameControlsBtn = document.getElementById('game-controls-btn');
-
-    let waitingForBind: string | null = null;
-
-    const updateControlsUI = () => {
-        const saved = localStorage.getItem('dungeon_game_keybinds');
-        const currentBinds = saved ? JSON.parse(saved) : (gameInstance ? gameInstance.keyBinds : {
-            'moveUp': 'KeyW', 'moveDown': 'KeyS', 'moveLeft': 'KeyA', 'moveRight': 'KeyD',
-            'inventory': 'Tab', 'map': 'KeyM', 'skills': 'KeyK',
-            'melee1': 'KeyQ', 'melee2': 'KeyF', 'melee3': 'KeyR', 'melee4': 'KeyV',
-            'pause': 'Space',
-            'spell1': 'Digit1', 'spell2': 'Digit2', 'spell3': 'Digit3', 'spell4': 'Digit4',
-            'spell5': 'Digit5', 'spell6': 'Digit6', 'spell7': 'Digit7', 'spell8': 'Digit8'
-        });
-
-        document.querySelectorAll('.controls-table tr[data-action]').forEach(tr => {
-            const action = tr.getAttribute('data-action');
-            if (action && currentBinds[action]) {
-                const valEl = tr.querySelector('.key-bind-val');
-                if (valEl) valEl.textContent = currentBinds[action].replace('Key', '').replace('Digit', '');
-            }
-        });
-    };
-
-    const toggleControls = (show?: boolean) => {
-        if (!controlsPanel) return;
-        const isShowing = show !== undefined ? show : controlsPanel.style.display === 'none';
-        controlsPanel.style.display = isShowing ? 'block' : 'none';
-        
-        if (isShowing) {
-            updateControlsUI();
-            // Hide game menu if it's open
-            const gameMenu = document.getElementById('game-menu');
-            if (gameMenu) gameMenu.style.display = 'none';
-        } else {
-            // Cancel any active rebinding
-            waitingForBind = null;
-            document.querySelectorAll('.rebinding-row').forEach(r => r.classList.remove('rebinding-row'));
-        }
-
-        // If playing, sync pause state
-        if (gameInstance) {
-            gameInstance.isPaused = isShowing;
-        }
-    };
-
-    controlsBtn?.addEventListener('click', () => toggleControls(true));
-    gameControlsBtn?.addEventListener('click', () => toggleControls(true));
-    closeControls?.addEventListener('click', () => toggleControls(false));
-
-    // Rebinding Logic
-    document.querySelectorAll('.controls-table tr[data-action]').forEach(tr => {
-        tr.addEventListener('click', () => {
-            if (waitingForBind) {
-                document.querySelector('.rebinding-row')?.classList.remove('rebinding-row');
-            }
-            const action = tr.getAttribute('data-action');
-            if (action) {
-                waitingForBind = action;
-                tr.classList.add('rebinding-row');
-            }
-        });
-    });
-
-    window.addEventListener('keydown', (e) => {
-        if (!waitingForBind) return;
-        
-        e.preventDefault();
-        const newKey = e.code;
-
-        // Allow Escape to cancel rebinding
-        if (newKey === 'Escape') {
-            waitingForBind = null;
-            document.querySelectorAll('.rebinding-row').forEach(r => r.classList.remove('rebinding-row'));
-            return;
-        }
-
-        // Prevent duplicate keys
-        const saved = localStorage.getItem('dungeon_game_keybinds');
-        const currentBinds = saved ? JSON.parse(saved) : (gameInstance?.keyBinds || {});
-        
-        // Find if this key is already used by another action
-        let duplicateAction = null;
-        for (const action in currentBinds) {
-            if (currentBinds[action] === newKey && action !== waitingForBind) {
-                duplicateAction = action;
-                break;
-            }
-        }
-
-        if (duplicateAction) {
-            console.warn(`Key ${newKey} already bound to ${duplicateAction}!`);
-            // Flash red on the row or something? 
-            // For now just cancel and return to prevent bug
-            waitingForBind = null;
-            document.querySelectorAll('.rebinding-row').forEach(r => r.classList.remove('rebinding-row'));
-            return;
-        }
-
-        if (gameInstance) {
-            gameInstance.setKeyBind(waitingForBind, newKey);
-        } else {
-            // Temporary update if game hasn't started
-            const binds = currentBinds;
-            binds[waitingForBind] = newKey;
-            localStorage.setItem('dungeon_game_keybinds', JSON.stringify(binds));
-        }
-
-        waitingForBind = null;
-        document.querySelectorAll('.rebinding-row').forEach(r => r.classList.remove('rebinding-row'));
-        updateControlsUI();
-    });
-
-    // Bat Spawner
-    const batContainer = document.getElementById('bat-container');
-    const spawnBat = () => {
-        if (!batContainer) return;
-        const bat = document.createElement('div');
-        bat.style.position = 'absolute';
-        bat.style.width = '15px';
-        bat.style.height = '15px';
-        bat.style.background = '#000';
-        bat.style.clipPath = 'polygon(0% 50%, 50% 0%, 100% 50%, 50% 100%)';
-        batContainer.appendChild(bat);
-
-        const duration = 3000 + Math.random() * 4000;
-        const startTop = Math.random() * 80 + 10;
-        bat.animate([
-            { left: '-50px', top: `${startTop}%` },
-            { left: '110%', top: `${startTop - 10}%` }
-        ], { duration });
-        setTimeout(() => bat.remove(), duration);
-    };
-    setInterval(spawnBat, 4000);
-
-    // Mouse Parallax
-    document.addEventListener('mousemove', (e) => {
-        const homeView = document.getElementById('home-view');
-        if (homeView && homeView.style.display !== 'none') {
-            const x = (e.clientX / window.innerWidth - 0.5) * 15;
-            const y = (e.clientY / window.innerHeight - 0.5) * 15;
-            const container = document.querySelector('.dungeon-container') as HTMLElement;
-            if (container) {
-                container.style.transform = `rotateY(${x}deg) rotateX(${-y}deg)`;
-            }
-        }
-    });
-});
+// ── Boot ───────────────────────────────────────────────────────────────────
+drawHome();
+let boot: string | null = null; try { boot = sessionStorage.getItem('boot'); sessionStorage.removeItem('boot'); } catch { /* storage unavailable */ }
+if (boot === 'load') $('load-btn').click(); else if (boot === 'new') showPicker(false);

@@ -1,0 +1,281 @@
+import { BOSSES, ELITES, ENEMY_DB, floorDmg } from '../data/world';
+import { ROLE_COMBAT } from '../data/companions';
+import { SPELL_DB } from '../data/spells';
+import { audio } from './Audio';
+import type { Entity } from './entity';
+import { FieldEffect } from './FieldEffect';
+import type { Game } from './Game';
+import type { Player } from './Player';
+import { isoX, pick } from './iso';
+import { weaponClass } from '../data/items';
+
+const to = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.atan2(b.y - a.y, b.x - a.x);
+const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** Walks towards a point, taking corridors when a wall is in the way. */
+function chase(e: any, t: { x: number; y: number }, spd: number, dt: number, game: Game, viaPlayer: boolean) {
+    const direct = game.level.lineOfSight(e.x, e.y, t.x, t.y);
+    let a = to(e, t);
+    if (!direct && viaPlayer) { const f = game.level.flowDir(e.x, e.y); if (f !== null) a = f; }
+    step(e, a, spd, dt, game);
+}
+function step(e: any, a: number, spd: number, dt: number, game: Game) {
+    if (spd === 0) return;
+    game.level.move(e, Math.cos(a) * spd * dt, Math.sin(a) * spd * dt, 15);
+    e.walk = (e.walk || 0) + Math.abs(spd) * dt * 0.05; e.moving = true;
+    const sx = isoX(Math.cos(a), Math.sin(a)); if (Math.abs(sx) > 0.15) e.face = sx > 0 ? 1 : -1;
+}
+
+/** Damage over time and countdowns shared by every monster. */
+function tickStatus(e: Entity, dt: number, game: Game) {
+    for (const k of ['burnTimer', 'slowTimer', 'fearTimer', 'weakenTimer', 'rootTimer', 'petrifiedTimer', 'blindTimer', 'cursedTimer', 'poisonTimer', 'midasTimer', 'frenzy', 'flash', 'attackCd', 'swing']) if (e[k] > 0) e[k] = Math.max(0, e[k] - dt);
+    e.dotTick = (e.dotTick ?? 0.5) - dt;
+    if (e.dotTick <= 0) {
+        e.dotTick = 0.5;
+        const burn = e.burnTimer > 0 ? e.burnDamage || 5 : 0, poison = e.poisonTimer > 0 ? e.poisonDamage || 5 : 0;
+        if (burn + poison > 0) game.damageEnemy(e, (burn + poison) * 0.5, { dot: true, quiet: true, color: burn >= poison ? '#ff9a4a' : e.bleeding ? '#ff5a6a' : '#9be86a' });
+    }
+}
+
+export function updateEnemy(e: Entity, dt: number, game: Game) {
+    tickStatus(e, dt, game);
+    if (e.dead) return;
+    e.moving = false;
+    if (e.petrifiedTimer > 0) { e.windup = 0; return; }
+    const { level } = game;
+
+    // Nearest member of the party (or summon). Vanguards draw attention to themselves.
+    let target: any = null, td = Infinity;
+    for (const f of game.friends) { const d = gap(e, f) * (ROLE_COMBAT[f.role]?.taunt ? 0.55 : 1); if (d < td) { td = d; target = f; } }
+    if (!target) return;
+    td = gap(e, target);
+
+    if (e.disguised) { if (td < 105) game.wakeMimic(e); return; }
+    if (!e.awake) {
+        if (td < (e.boss !== undefined ? 460 : 470) && level.lineOfSight(e.x, e.y, target.x, target.y)) game.wake(e);
+        else { if (Math.random() < dt * 0.4) e.wander = Math.random() * Math.PI * 2; if (e.wander !== undefined && Math.sin(game.time + e.x) > 0.55 && e.boss === undefined) step(e, e.wander, 40, dt, game); return; }
+    }
+    if (e.boss !== undefined) { updateBoss(e, target, td, dt, game); return; }
+
+    const def = ENEMY_DB[e.enemyType!] || ENEMY_DB['Skeleton'], el = e.elite ? ELITES[e.elite] : null;
+    const dmg = floorDmg(level.depth) * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1);
+    let spd = def.spd * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1);
+    if (e.rootTimer > 0) spd = 0;
+    const sight = level.lineOfSight(e.x, e.y, target.x, target.y), a = to(e, target);
+    const reach = 44 + game.radius(e) * 0.7;
+
+    // Scripted charge: runs in a line and rams whatever it meets.
+    if (e.charge > 0) {
+        e.charge -= dt;
+        const moved = level.move(e, Math.cos(e.chargeA) * 620 * dt, Math.sin(e.chargeA) * 620 * dt, 15); e.moving = true;
+        for (const f of game.friends) if (gap(e, f) < reach + 6 && !e.rammed) { e.rammed = true; game.damageFriend(f, e, dmg * 1.5, { kx: Math.cos(e.chargeA), ky: Math.sin(e.chargeA), knock: 110 }); }
+        if (!moved) e.charge = 0;
+        return;
+    }
+    // Melee swing in progress.
+    if (e.windup > 0) {
+        e.windup -= dt;
+        if (e.windup <= 0) {
+            e.swing = 0.22; e.attackCd = (el?.name === 'Frenzied' ? 0.6 : 0.95) + Math.random() * 0.35;
+            if (gap(e, target) < reach + 24) {
+                game.damageFriend(target, e, dmg * (e.frenzy > 0 ? 1.4 : 1), { kx: Math.cos(a), ky: Math.sin(a), knock: def.size > 1.3 ? 60 : 12, effect: e.enemyType === 'Plague Rat' ? 'poison' : undefined });
+                if (e.elite === 'vampiric') { e.hp = Math.min(e.maxHp!, e.hp! + dmg * 1.5); game.fx.text(e.x, e.y, '+', '#ff6a9a', 18); }
+            }
+        }
+        return;
+    }
+
+    if (e.fearTimer > 0) { step(e, a + Math.PI, Math.abs(spd) * 1.1, dt, game); return; }
+    if (e.blindTimer > 0) { e.blindA = (e.blindA || a) + (Math.random() - 0.5) * dt * 18; step(e, e.blindA, spd * 0.6, dt, game); return; }
+
+    if (def.keep && sight) {
+        // Ranged monsters hold their distance and circle.
+        if (td < def.keep * 0.65) step(e, a + Math.PI, spd, dt, game);
+        else if (td > def.keep * 1.25) chase(e, target, spd, dt, game, true);
+        else step(e, a + Math.PI / 2 * (e.strafe ??= Math.random() < 0.5 ? 1 : -1), spd * 0.45, dt, game);
+        e.face = isoX(Math.cos(a), Math.sin(a)) > 0 ? 1 : -1;
+    } else if (td > reach) chase(e, target, spd, dt, game, target === game.player || !sight);
+
+    if (td < reach + 8 && e.attackCd <= 0) { e.windup = def.size > 1.3 ? 0.5 : 0.34; e.windupMax = e.windup; e.face = isoX(Math.cos(a), Math.sin(a)) > 0 ? 1 : -1; return; }
+
+    e.abilityCd = (e.abilityCd ?? 2) - dt;
+    if (e.abilityCd <= 0 && td < 430 && sight) useAbility(e, target, td, a, dmg, game);
+}
+
+function slam(e: Entity, r: number, delay: number, color: string, game: Game, onHit: (f: any) => void) {
+    e.windup = 0; e.rootTimer = Math.max(e.rootTimer || 0, delay);
+    game.fx.warn({ x: e.x, y: e.y, r, life: delay, color, fire: () => {
+        if (e.dead) return;
+        e.swing = 0.25;
+        game.fx.burst('shockwave', e.x, e.y, color, 0.4, { r }); game.fx.spray(e.x, e.y, color, 16, 240); game.fx.kick(8); audio.play('boom', 0.7);
+        game.friends.forEach(f => { if (gap(e, f) < r) onHit(f); });
+    } });
+}
+
+function useAbility(e: Entity, t: any, td: number, a: number, dmg: number, game: Game) {
+    const { fx, level } = game;
+    const shoot = (type: string, d: number, color: string, shape: string, effect?: string, speed = 420, off = 0) => game.shoot(e.x, e.y, a + off, type, e, d, color, shape, effect, { speed });
+    e.swing = 0.2;
+    switch (e.enemyType) {
+        case 'Ogre': case 'Magma Ogre':
+            if (Math.random() < 0.6) {
+                slam(e, 150, 0.75, e.baseColor!, game, f => game.damageFriend(f, e, dmg * 1.6, { kx: f.x - e.x, ky: f.y - e.y, knock: 90 }));
+                if (e.enemyType === 'Magma Ogre') fx.after(0.8, () => { if (!e.dead) game.fields.push(new FieldEffect(e.x, e.y, 100, 3, 'fire_cloud', '#e67e22', dmg * 0.35, e)); });
+                e.abilityCd = 5;
+            } else { e.frenzy = 2.5; e.abilityCd = 6; fx.text(e.x, e.y, 'RAGE!', '#ff5a4a', 18, 90); audio.play('roar', 0.4); }
+            break;
+        case 'Lich':
+            if (Math.random() < 0.7) { for (const o of [-0.22, 0, 0.22]) shoot('shadowbolt', dmg, '#b06bff', 'orb', undefined, 380, o); audio.play('dark', 0.6); e.abilityCd = 2.6; }
+            else { game.summon(e, 'Skeleton', 1); game.log('Lich Summons!'); e.abilityCd = 9; }
+            break;
+        case 'Cultist': shoot('dark_missile', dmg, '#7a7fff', 'pulse', 'weaken', 400); audio.play('dark', 0.4); e.abilityCd = 2 + Math.random(); break;
+        case 'Ice Wraith': shoot('ice_spike', dmg, '#9fd0ff', 'dart', 'slow', 520); audio.play('ice', 0.5); e.abilityCd = 2.6; break;
+        case 'Giant Spider': shoot('web', dmg * 0.4, '#ecf0f1', 'orb', 'root', 460); e.abilityCd = 5.5; break;
+        case 'Hydromancer': shoot('water_blast', dmg * 1.1, '#4fc0ff', 'wave', 'knockback', 440); audio.play('ice', 0.4); e.abilityCd = 3; break;
+        case 'Animated Tome': shoot('arcane_page', dmg, '#a8a2ff', 'pulse', undefined, 430); audio.play('cast', 0.3); e.abilityCd = 1.5; break;
+        case 'Void Reaver': case 'Shadow Guard': {
+            const s = level.freeSpot(t.x + Math.cos(a) * 62, t.y + Math.sin(a) * 62);
+            fx.spray(e.x, e.y, '#9a5cff', 14); e.x = s.x; e.y = s.y; fx.spray(e.x, e.y, '#9a5cff', 14);
+            e.attackCd = 0.25; e.abilityCd = 5 + Math.random() * 2; audio.play('dash', 0.5);
+            if (e.enemyType === 'Void Reaver') game.log('Void Warp!'); break;
+        }
+        case 'Chain Fiend': {
+            fx.burst('chain', e.x, e.y, '#b8b8c0', 0.35, { angle: a, r: td }); audio.play('equip');
+            const d = Math.max(0, td - 70);
+            if (t.dashTimer > 0 || t.fortressTimer > 0) { game.log('You slip the chain!'); }
+            else { level.move(t, -Math.cos(a) * d, -Math.sin(a) * d); game.log('Chain Pull!'); e.attackCd = 0.45; }
+            e.abilityCd = 6.5; break;
+        }
+        case 'Banshee':
+            slam(e, 190, 0.7, '#dff5ff', game, f => { game.damageFriend(f, e, dmg * 0.9, { effect: 'fear' }); }); game.log('Banshee Scream!'); e.abilityCd = 7; break;
+        case 'Fire Elemental':
+            game.fields.push(new FieldEffect(e.x, e.y, 62, 4, 'fire_cloud', '#e67e22', dmg * 0.35, e));
+            if (td > 130) { shoot('ember', dmg * 0.8, '#ff9a3a', 'circle', 'burn', 400); audio.play('fire', 0.4); }
+            e.abilityCd = 2.6; break;
+        case 'Frost Golem': case 'Gold Golem': case 'Earth Golem':
+            if (td > 200) { e.abilityCd = 0.6; break; }
+            slam(e, 165, 0.9, e.baseColor!, game, f => game.damageFriend(f, e, dmg * 1.6, { kx: f.x - e.x, ky: f.y - e.y, knock: 80, effect: e.enemyType === 'Frost Golem' ? 'slow' : undefined })); e.abilityCd = 5; break;
+        case 'Clockwork Soldier': {
+            if (td < 110) { e.abilityCd = 0.5; break; }
+            const len = Math.min(td + 130, 420); e.rootTimer = Math.max(e.rootTimer || 0, 0.6);
+            fx.warn({ x: e.x, y: e.y, r: 34, len, angle: a, life: 0.6, color: '#ffb067', fire: () => { if (e.dead || e.petrifiedTimer > 0) return; e.charge = len / 620; e.chargeA = a; e.rammed = false; audio.play('dash'); } });
+            e.abilityCd = 5; break;
+        }
+        case 'Scrap Drone':
+            if (td < 90) { fx.warn({ x: e.x, y: e.y, r: 110, life: 0.45, color: '#ff7a3a', fire: () => {
+                if (e.dead) return;
+                fx.burst('explosion', e.x, e.y, '#f39c12', 0.5, { r: 130 }); fx.kick(9); audio.play('boom', 0.8);
+                game.friends.forEach(f => { if (gap(e, f) < 110) game.damageFriend(f, e, dmg * 3.2, { kx: f.x - e.x, ky: f.y - e.y, knock: 80 }); });
+                game.log('Drone Explosion!'); game.kill(e, false);
+            } }); e.rootTimer = 0.5; e.abilityCd = 9; }
+            else { e.frenzy = 0.4; e.abilityCd = 0.3; }
+            break;
+        case 'Wraith': case 'Phantasm':
+            if (td < 110 && e.enemyType === 'Wraith') { game.damageFriend(t, e, dmg * 0.9); e.hp = Math.min(e.maxHp!, e.hp! + dmg * 2); fx.burst('drain', t.x, t.y, '#c98aff', 0.4, { angle: a + Math.PI, r: td }); game.log('Soul Drain!'); e.abilityCd = 4; }
+            else { const s = level.freeSpot(t.x + (Math.random() - 0.5) * 240, t.y + (Math.random() - 0.5) * 240); fx.spray(e.x, e.y, '#cfe8ff', 10); e.x = s.x; e.y = s.y; fx.spray(e.x, e.y, '#cfe8ff', 10); e.abilityCd = 4 + Math.random() * 2; }
+            break;
+        case 'Ghoul': case 'Mimic': e.frenzy = 3; e.abilityCd = 8; fx.text(e.x, e.y, 'FRENZY!', '#ff5a4a', 16, 80); break;
+        default: e.abilityCd = 3;
+    }
+}
+
+// ── Guardians ──────────────────────────────────────────────────────────────
+function updateBoss(e: Entity, t: any, td: number, dt: number, game: Game) {
+    const b = BOSSES[e.boss!], { fx, level } = game, rage = e.hp! < e.maxHp! * 0.4;
+    const again = Math.floor((level.depth / 3 - 1) / 4), dmg = floorDmg(level.depth) * b.dmg * (1 + again * 0.3);
+    const a = to(e, t), reach = 50 + game.radius(e);
+    if (rage && !e.raged) { e.raged = true; fx.kick(20); audio.play('roar'); fx.burst('shockwave', e.x, e.y, '#ff3b3b', 0.7, { r: 320 }); game.toast(`${b.name} is enraged!`); }
+    if (e.charge > 0) {
+        e.charge -= dt; e.moving = true;
+        const moved = level.move(e, Math.cos(e.chargeA) * 760 * dt, Math.sin(e.chargeA) * 760 * dt, 24);
+        game.friends.forEach(f => { if (!e.rammed && gap(e, f) < reach + 8) { e.rammed = true; game.damageFriend(f, e, dmg * 1.5, { kx: Math.cos(e.chargeA), ky: Math.sin(e.chargeA), knock: 160 }); } });
+        if (!moved) { e.charge = 0; e.rootTimer = 1.1; fx.kick(14); audio.play('boom'); }
+        return;
+    }
+    if (e.windup > 0) {
+        e.windup -= dt;
+        if (e.windup <= 0) { e.swing = 0.25; e.attackCd = rage ? 0.7 : 1.1; if (gap(e, t) < reach + 30) game.damageFriend(t, e, dmg, { kx: Math.cos(a), ky: Math.sin(a), knock: 70 }); }
+        return;
+    }
+    const spd = e.rootTimer > 0 ? 0 : b.spd * (rage ? 1.25 : 1) * (e.slowTimer > 0 ? 0.7 : 1);
+    if (td > reach) chase(e, t, spd, dt, game, true);
+    else if (e.attackCd <= 0) { e.windup = e.windupMax = 0.45; return; }
+
+    e.abilityCd -= dt;
+    if (e.abilityCd > 0) return;
+    e.abilityCd = (rage ? 2.3 : 3.4) + Math.random();
+    e.swing = 0.25;
+    let atk = pick(b.attacks); if (atk === e.lastAtk) atk = pick(b.attacks); e.lastAtk = atk;
+    const orb = (ang: number, speed = 300) => game.shoot(e.x, e.y, ang, 'boss_orb', e, dmg * 0.75, b.color, 'orb', b.look === 'golem' ? 'burn' : undefined, { speed, life: 3.4 });
+    switch (atk) {
+        case 'slam': for (let i = 0; i < (rage ? 3 : 1); i++) fx.after(i * 0.55, () => { if (!e.dead) slam(e, 170 + i * 75, 0.8, b.color, game, f => game.damageFriend(f, e, dmg * 1.5, { kx: f.x - e.x, ky: f.y - e.y, knock: 110 })); }); break;
+        case 'nova': { const n = rage ? 22 : 15; for (let i = 0; i < n; i++) orb(i / n * Math.PI * 2); if (rage) fx.after(0.5, () => { if (!e.dead) for (let i = 0; i < n; i++) orb((i + 0.5) / n * Math.PI * 2); }); audio.play('dark'); break; }
+        case 'spiral': e.rootTimer = 1.6; for (let i = 0; i < (rage ? 40 : 26); i++) fx.after(i * 0.055, () => { if (!e.dead) { orb(a + i * 0.42, 280); if (rage) orb(a + i * 0.42 + Math.PI, 280); } }); audio.play('dark'); break;
+        case 'charge': { const len = 520; e.rootTimer = 0.75; fx.warn({ x: e.x, y: e.y, r: 52, len, angle: a, life: 0.75, color: b.color, fire: () => { if (e.dead) return; e.rootTimer = 0; e.charge = len / 760; e.chargeA = a; e.rammed = false; audio.play('dash'); } }); break; }
+        case 'summon': if (game.foes.length > 9) { e.abilityCd = 0.5; break; } game.summon(e, b.minion, rage ? 4 : 3); audio.play('roar', 0.5); game.log(`${b.name} calls for aid!`); break;
+        case 'rain': for (let i = 0; i < (rage ? 14 : 9); i++) fx.after(i * 0.16, () => {
+            if (e.dead) return;
+            const near = i % 3 === 0 ? 0 : 200, x = t.x + (Math.random() - 0.5) * near * 2, y = t.y + (Math.random() - 0.5) * near * 2;
+            if (level.isWall(x, y)) return;
+            fx.warn({ x, y, r: 72, life: 0.8, color: b.color, fire: () => { fx.burst('explosion', x, y, b.color, 0.4, { r: 95 }); fx.spray(x, y, b.color, 10, 220); audio.play('boom', 0.5); game.friends.forEach(f => { if (Math.hypot(f.x - x, f.y - y) < 72) game.damageFriend(f, e, dmg, {}); }); } });
+        }); break;
+        case 'blink': { const s = level.freeSpot(t.x + (Math.random() - 0.5) * 360, t.y + (Math.random() - 0.5) * 360, 24); fx.spray(e.x, e.y, b.color, 26); e.x = s.x; e.y = s.y; fx.spray(e.x, e.y, b.color, 26); audio.play('dash'); const back = to(e, t); for (const o of [-0.35, 0, 0.35]) orb(back + o, 400); e.abilityCd = 1.2; break; }
+    }
+}
+
+// ── Allies ─────────────────────────────────────────────────────────────────
+/** Enchanted monsters and mirror images. */
+export function updateSummon(e: Entity, dt: number, game: Game) {
+    if (e.type === 'enchanted_ally') tickStatus(e, dt, game);
+    if (e.dead) return;
+    e.moving = false;
+    if (e.lifeTimer !== undefined && (e.lifeTimer -= dt) <= 0) { e.dead = true; game.fx.spray(e.x, e.y, '#a29bfe', 16); game.log(e.type === 'mirror_image' ? 'Mirror Image fades...' : `${e.enemyType} slips from your control.`); return; }
+    const def = ENEMY_DB[e.enemyType || ''], spd = e.type === 'mirror_image' ? 300 : (def?.spd || 170) * 1.15;
+    const foe = nearestFoe(e, 560, game);
+    e.attackCd = Math.max(0, (e.attackCd || 0) - dt); e.swing = Math.max(0, (e.swing || 0) - dt);
+    if (foe) {
+        const d = gap(e, foe), reach = 48 + game.radius(foe) * 0.7, a = to(e, foe);
+        if (def?.keep) {
+            if (d > def.keep) chase(e, foe, spd, dt, game, false);
+            else if (e.attackCd <= 0) { e.attackCd = 1.4; e.swing = 0.2; game.shoot(e.x, e.y, a, 'ally_bolt', e, floorDmg(game.level.depth) * 2.2, '#9dffb0', 'orb', undefined, { speed: 600 }); }
+        } else if (d > reach) chase(e, foe, spd, dt, game, false);
+        else if (e.attackCd <= 0) { e.attackCd = 0.7; e.swing = 0.2; game.damageEnemy(foe, e.damage || floorDmg(game.level.depth) * 2.4 * (def?.dmg || 1), { by: e, color: '#9dffb0', knock: 10 }); }
+    } else follow(e, spd, 90, dt, game);
+}
+
+function nearestFoe(e: { x: number; y: number }, range: number, game: Game) {
+    let best: Entity | null = null, min = range;
+    for (const f of game.foes) { if (f.disguised || !f.awake) continue; const d = gap(e, f); if (d < min && game.level.lineOfSight(e.x, e.y, f.x, f.y)) { min = d; best = f; } }
+    return best;
+}
+function follow(e: any, spd: number, near: number, dt: number, game: Game) {
+    const d = gap(e, game.player);
+    if (d > 900) { const s = game.level.freeSpot(game.player.x + 40, game.player.y + 40); e.x = s.x; e.y = s.y; game.fx.spray(e.x, e.y, '#fff', 10); }
+    else if (d > near) chase(e, game.player, Math.max(spd, d > 260 ? 390 : spd), dt, game, true);
+}
+
+/** Party members you are not controlling, including the hero when you have swapped to a friend. */
+export function updateCompanion(p: Player, dt: number, game: Game, index: number) {
+    p.moving = false;
+    if (p.downed) return;
+    const c = ROLE_COMBAT[p.role] || { style: 'melee', reach: 95, rate: 0.7, speed: 330 };
+    const w = weaponClass(p.equipment.weapon), ranged = c.style !== 'melee' || w.kind === 'bow' || w.kind === 'staff';
+    const reach = ranged ? Math.max(c.reach, 360) : Math.max(60, w.range * 0.8), spd = p.speed(c.speed);
+    // Drink a potion before things get desperate.
+    if (p.hp < p.maxHp * 0.3) { const i = p.inventory.findIndex(it => it?.id === 'health_potion'); if (i >= 0) { p.useItem(i, game); game.log(`${p.name} drinks a potion.`); } }
+
+    const leash = gap(p, game.player), foe = leash < 620 ? nearestFoe(p, 540, game) : null;
+    if (!foe) { p.combo = 0; follow(p, spd, 85 + index * 34, dt, game); return; }
+    const d = gap(p, foe) - game.radius(foe) * 0.6, a = to(p, foe);
+    if (d > reach) chase(p, foe, spd, dt, game, false);
+    else if (ranged && d < 150) step(p, a + Math.PI, spd * 0.8, dt, game);
+    p.face = isoX(Math.cos(a), Math.sin(a)) >= 0 ? 1 : -1;
+    if (d > reach || p.aiCd > 0) return;
+    p.aiCd = c.rate + Math.random() * 0.2;
+    if (c.style === 'caster' && p.aiSpellCd <= 0) {
+        const s = SPELL_DB[pick(['fireball', 'frostbolt', 'ignite'])];
+        p.aiSpellCd = 4; p.swingTime = p.swingMax = 0.3; p.swingAngle = a; audio.play(s.effect === 'slow' ? 'ice' : 'fire', 0.5);
+        game.shoot(p.x, p.y, a, s.id, p, s.damage * 0.7 + p.level * 5, s.color, s.projectileShape, s.effect, { spell: true, speed: 600 });
+    } else if (c.style === 'caster' && w.kind !== 'staff') game.shoot(p.x, p.y, a, 'staff_bolt', p, p.weaponDamage, '#7fd0ff', 'orb', undefined, { speed: 700 });
+    else p.attack(a, game);
+}
