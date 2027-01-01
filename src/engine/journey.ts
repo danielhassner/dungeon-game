@@ -36,7 +36,7 @@ export function takeBoon(g: Game, id: string) {
 }
 
 // ── Rift trials ────────────────────────────────────────────────────────────
-export interface Trial { wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; /** Whose last battle this is. */ hero?: Player; half?: boolean; /** A duel with a rival, or what is behind the last door. */ duel?: string; last?: boolean; phase?: number; lamps?: number; /** Which of the places on the map this is, and which of its lamps you have lit. */ ruin?: string; lit?: number[]; /** Glim's first stair. */ lesson?: boolean; }
+export interface Trial { /** What the corner of the screen calls it. */ name?: string; wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; /** Whose last battle this is. */ hero?: Player; half?: boolean; /** A duel with a rival, or what is behind the last door. */ duel?: string; last?: boolean; phase?: number; lamps?: number; /** Which of the places on the map this is, and which of its lamps you have lit. */ ruin?: string; lit?: number[]; /** Glim's first stair. */ lesson?: boolean; }
 const REALMS = ['astral', 'garden', 'void', 'frozen', 'magma', 'golden'];
 
 export function openRift(g: Game, e: Entity) {

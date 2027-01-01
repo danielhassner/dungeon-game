@@ -112,6 +112,8 @@ export class Player {
     get xpProgress() { return clamp((this.xp - xpAt(this.level)) / (xpAt(this.level + 1) - xpAt(this.level)), 0, 1); }
     displayColor(t = performance.now()) { return this.color === 'rainbow' ? `hsl(${(t / 15) % 360}, 95%, 62%)` : this.color; }
 
+    /** Lunch, and whoever trots along behind you. Worked out again each time, so never saved. */
+    extras: StatBag[] = [];
     recalc() {
         this.stats = NO_STATS();
         this.powers = new Set(); this.setCount = {}; this.fullSets = [];
@@ -129,7 +131,7 @@ export class Player {
         for (const id in this.boons) { const b = boonById[id]; if (!b) continue; add(b.stats, this.boons[id]); give(b.power); }
         for (const id in this.perks) { const k = PERKS[id]; if (!k || !this.perks[id]) continue; add(k.stats, this.perks[id]); give(k.power); }
         if (this.familiar) add(FAMILIARS[this.familiar]?.stats);
-        this.relics.forEach(r => add(r));
+        this.relics.forEach(r => add(r)); this.extras.forEach(r => add(r));
         this.hp = Math.min(this.hp, this.maxHp);
     }
     has(p: Power) { return this.powers.has(p); }

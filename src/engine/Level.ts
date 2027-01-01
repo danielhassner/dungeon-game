@@ -34,7 +34,7 @@ export class Level {
     /** Rift arenas are not part of the stairs, and are never saved. */
     trial = false;
     /** Lanternrest: no walls, no monsters, no darkness. */
-    town = false; /** Since the true ending, it is morning there. */ dawn = false; /** Inside your own house. */ indoors = false;
+    town = false; /** Since the true ending, it is morning there. */ dawn = false; /** Inside your own house. */ indoors = false; /** A room with a roof and a light on, away from home. */ cosy = false; /** What the trees are doing, in places that do not get it from the floor number. */ season = ''; /** Inside a picture: the color of the paper, and whether there is any such thing as dark. */ paper = ''; bright = false; /** Whose back this is. */ giant = '';
     /** Ruins: tiles that swap with the sky when a lever is pulled, and bridges that are not there yet. */
     swaps?: [number, number][]; grows?: Record<string, [number, number][]>;
     /** The way down that led here, and what falls from its sky. */

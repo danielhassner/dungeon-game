@@ -48,6 +48,7 @@ import { HomeUI, openGramophone, openMirror } from './Home';
 import { drawFish } from '../render/isles';
 import { ruinById, type Fish } from '../data/isles';
 import { skyLine } from '../engine/skipper';
+import { KitchenUI } from './Kitchen';
 import { endLesson, STEPS } from '../engine/lesson';
 import { Touch } from './Touch';
 
@@ -61,7 +62,7 @@ const EFFECTS: [string, string, string][] = [
 type Tab = 'melee' | 'spell' | 'book' | 'quest';
 
 export class UI {
-    logDirty = true; readonly touch: Touch; readonly home: HomeUI;
+    logDirty = true; readonly touch: Touch; readonly home: HomeUI; readonly kitchen: KitchenUI; openPet(e: Entity) { this.kitchen.pet(this.game, e); }
     private map: MapView;
     private slots: { root: HTMLElement; ico: HTMLElement; cd: HTMLElement; num: HTMLElement; key: HTMLElement; id?: string | null }[] = [];
     private belt: { root: HTMLElement; id: string }[] = [];
@@ -69,11 +70,11 @@ export class UI {
     private tab: Tab = 'melee';
     private picked: { kind: 'spell' | 'melee'; id: string } | null = null;
     private sel = -1;
-    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | 'sky' | null = null;
+    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | 'sky' | 'kitchen' | 'petting' | null = null;
     private hurtLevel = 0; private tick = 0; private partyKey = ''; private bagKey = '';
 
     constructor(private game: Game) {
-        this.map = new MapView(game); this.touch = new Touch(game); this.home = new HomeUI(this);
+        this.map = new MapView(game); this.touch = new Touch(game); this.home = new HomeUI(this); this.kitchen = new KitchenUI(this);
         $('sky-stop').onclick = () => { game.stopSky(); $('sky-stop').blur(); }; $('home-btn').onclick = () => { $('home-btn').blur(); this.home.open(game); }; $('tip-close').onclick = () => { $('tip').hidden = true; }; $('lesson-skip').onclick = () => { $('lesson-skip').blur(); endLesson(game, true); }; $('decorate-btn').onclick = () => { this.close('game-menu'); this.home.open(game); };
         ['inventory-panel', 'interaction-panel', 'skill-tree-panel', 'map-panel', 'party-panel', 'game-menu'].forEach(id => draggable($(id)));
         document.querySelectorAll<HTMLElement>('[data-close]').forEach(b => b.onclick = () => this.close(b.dataset.close!));
@@ -95,7 +96,7 @@ export class UI {
     get isRebinding() { return !!settings.listening; }
     private isOpen(id: string) { return !$(id).hidden; }
     private open(id: string) { $(id).hidden = false; }
-    private close(id: string) {
+    close(id: string) {
         if (!this.isOpen(id)) return;
         $(id).hidden = true; this.hideTooltip();
         const pause = ({ 'skill-tree-panel': 'skills', 'map-panel': 'map', 'party-panel': 'party', 'game-menu': 'menu' } as Record<string, string>)[id];
@@ -250,9 +251,9 @@ export class UI {
         setText($('stat-ac'), `🛡️ ${p.ac}`); setText($('gold-count'), `🪙 ${g.rich ? '∞' : g.gold.toLocaleString()}`); setText($('stat-sp'), g.skillPoints ? `🌟 ${g.skillPoints} to spend` : '');
         setClass($('skills-toggle'), 'glow', g.skillPoints > 0 && !g.rich); setClass($('hero-plate'), 'low', p.hp / p.maxHp < 0.3);
         const wx = WEATHERS[g.level.weather], sn = seasonOf(g.currentDepth), air = g.level.town || g.trial ? '' : `<span title="${sn.name}: ${esc(sn.desc)}">${sn.icon}</span>${wx ? `<span title="${esc(wx.name)}: ${esc(wx.desc)}">${wx.icon}</span>` : ''}`;
-        const line = g.race || g.carry ? skyLine(g) : ''; setHidden($('sky-hud'), !line); if (line) { setHtml($('sky-line'), line); setHidden($('sky-stop'), !g.race); } if (this.tipTimer > 0 && !g.isPaused && (this.tipTimer -= dt) <= 0) $('tip').hidden = true;
+        const line = g.mini?.line ? g.mini.line(g) : g.race || g.carry ? skyLine(g) : ''; setHidden($('sky-hud'), !line); if (line) { setHtml($('sky-line'), line); setHidden($('sky-stop'), !g.race && !g.mini?.stop); } if (this.tipTimer > 0 && !g.isPaused && (this.tipTimer -= dt) <= 0) $('tip').hidden = true;
         const ls = g.lesson; setHidden($('lesson'), !ls); if (ls) { $('lesson').classList.toggle('small', this.anyWindow); const q = STEPS[ls.step]; setHtml($('lesson-text'), `<b>${ls.step + 1}. ${esc(q.name)}</b><p>${esc(q.say)}</p><div>${q.keys(g).map(([k, w]) => `<span><kbd>${esc(k)}</kbd>${esc(w)}</span>`).join('')}</div>`); this.glim(); setVar($('lesson-bar'), 'width', `${ls.step / STEPS.length * 100}%`); }
-        setText($('stat-depth'), g.level.indoors ? 'Your house' : g.lesson ? 'The First Stair' : g.trial?.ruin ? ruinById(g.trial.ruin).name : g.town && !g.trial ? 'Lanternrest' : `Floor ${g.currentDepth} · ${g.trial ? g.trial.hero ? FINALES[g.trial.hero.role].place : g.trial.duel ? 'A friendly duel' : g.trial.last ? 'The First Dark' : g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), air + tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
+        setText($('stat-depth'), g.level.indoors ? 'Your house' : g.lesson ? 'The First Stair' : g.trial?.ruin ? ruinById(g.trial.ruin).name : g.town && !g.trial ? 'Lanternrest' : g.trial?.name || `Floor ${g.currentDepth} · ${g.trial ? g.trial.hero ? FINALES[g.trial.hero.role].place : g.trial.duel ? 'A friendly duel' : g.trial.last ? 'The First Dark' : g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), air + tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
         const rc = g.rival?.race, rv = rc && rivalById(g.rival!.id); setHidden($('race'), !rc || !!g.trial || !!g.town); if (rc && rv) { const d = g.currentDepth, span = rc.target - Math.min(d, Math.floor(rc.at), rc.target - 1); setHtml($('race'), `<b>${rv.icon} ${esc(rv.name)}: floor ${Math.floor(rc.at)}</b><i><u style="left:${Math.round((1 - (rc.target - rc.at) / Math.max(1, span)) * 50) * 2}%">${rv.icon}</u></i><small>Race to floor ${rc.target}</small>`); }
         setClass($('party-toggle'), 'glow', g.party.some(chapterDone));
         this.portrait($('portrait'), p);
@@ -260,7 +261,7 @@ export class UI {
         setHtml($('status-row'), st.map(([, i, n]) => `<span title="${n}">${i}</span>`).join(''));
         this.updateParty(); this.updateQuest();
 
-        const b = g.boss; setHidden($('boss-bar'), !b);
+        const b = g.boss, mb = g.mini?.bar?.(g) as [string, number] | undefined; setHidden($('boss-bar'), !b && !mb); if (mb) { setText($('boss-name'), mb[0]); setVar($('boss-hp'), 'width', `${(mb[1] * 100).toFixed(1)}%`); setClass($('boss-bar'), 'enraged', mb[1] < 0.2); } else
         if (b) { setText($('boss-name'), b.enemyType!); setVar($('boss-hp'), 'width', `${(b.hp! / b.maxHp! * 100).toFixed(1)}%`); setClass($('boss-bar'), 'enraged', b.hp! < b.maxHp! * 0.5); }
         setHidden($('pause-note'), !g.manualPause); setText($('pause-key'), `press ${keyLabel(g.keyBinds.pause)} to resume`);
 

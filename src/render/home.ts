@@ -1,3 +1,4 @@
+import { KEEPSAKES } from './keepsakes';
 import { BOSSES } from '../data/world';
 import { fishById } from '../data/isles';
 import { profile } from '../engine/profile';
@@ -35,6 +36,7 @@ export function drawRug(c: C, id: string, w: number, h: number) {
 export function drawFurniture(c: C, id: string, t: number, flip = false) {
     c.save(); c.lineWidth = 1.6; c.strokeStyle = INK; c.lineJoin = 'round'; if (flip) c.scale(-1, 1);
     if (id.startsWith('trophy:')) { const b = BOSSES.find(o => o.name === id.slice(7)); box(c, -0.3, -0.3, 0.3, 0.3, 0, 16, '#7a5a34'); box(c, -0.24, -0.24, 0.24, 0.24, 16, 21, '#d8ac58'); if (b) { c.save(); c.translate(0, -19); c.scale(0.62, 0.62); drawMonster(c, b.look, { t: 1.2, walk: 0, moving: false, swing: 0, wind: 0, color: b.color, flash: false, boss: false }); c.restore(); } ell(c, -12, -4, 5, 3.4, '#ffe48a', true); c.restore(); return; }
+    if (KEEPSAKES[id]) { KEEPSAKES[id](c, t); c.restore(); return; }
     switch (id) {
         case 'bed': box(c, -0.94, -0.44, 0.94, 0.44, 0, 12, DARK); box(c, -0.9, -0.4, 0.9, 0.4, 12, 22, '#f2ead8'); box(c, -0.3, -0.43, 0.93, 0.43, 12, 25, '#5a4aa0'); for (let i = 0; i < 7; i++) { const [x, y] = at(-0.15 + (i % 4) * 0.3, i < 4 ? -0.2 : 0.2, 25.5); ell(c, x, y, 2.6, 1.9, '#ffe9a8'); } quad(c, at(-0.3, -0.43, 25.5), at(-0.18, -0.43, 25.5), at(-0.18, 0.43, 25.5), at(-0.3, 0.43, 25.5), '#8a7ad0'); { const [x, y] = at(-0.62, 0, 24); ell(c, x, y, 22, 12, '#ffffff', true, -0.5); ell(c, x - 2, y - 2, 16, 8, '#f0ecff', false, -0.5); } box(c, -0.99, -0.47, -0.9, 0.47, 0, 52, OAK); { const [x, y] = at(-0.9, 0, 40); ell(c, x, y, 5, 6, '#ffd98a', true); } break;
         case 'fireplace': box(c, -0.44, -0.44, 0.44, 0.3, 0, 52, '#8a8296'); quad(c, at(-0.28, 0.3, 34), at(0.28, 0.3, 34), at(0.28, 0.3, 2), at(-0.28, 0.3, 2), '#1c1218', true); for (const [w, h, q] of [[13, 25, '#ff7a2a'], [8, 18, '#ffc04a'], [4, 10, '#fff4c8']] as const) { const [x, y] = at(0, 0.3, 4); c.beginPath(); c.moveTo(x - w, y + 1); c.quadraticCurveTo(x - w, y - h * 0.6, x + Math.sin(t * 9) * 2.5, y - h - Math.sin(t * 12) * 2); c.quadraticCurveTo(x + w, y - h * 0.6, x + w, y + 1); c.fillStyle = q; c.fill(); } box(c, -0.5, -0.48, 0.5, 0.38, 52, 58, OAK); box(c, -0.26, -0.3, 0.26, 0.05, 58, 104, '#7a7286'); { const [x, y] = at(-0.3, 0.2, 58); poly(c, [x - 4, y, x + 4, y, x + 3, y - 9, x - 3, y - 9], '#ffd98a'); shine(c, x, y - 12, 15, '#ffcf7a'); } shine(c, ...at(0, 0.3, 14), 52, '#ff9a3a', 0.8); break;

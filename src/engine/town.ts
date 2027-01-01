@@ -18,6 +18,9 @@ import { friends } from './rivals';
 import { mounts } from './glide';
 import { profile, saveProfile, type Folk } from './profile';
 import { seeded } from './rng';
+import { larderItem } from '../data/cooking';
+import { dressTown, festivalOf } from './festival';
+import { openCafe, pickGarden } from './kitchen';
 
 /** Lanternrest: the town that everyone you save builds together. It is rebuilt from the list of who lives there. */
 const SIZE = 54, C = 26.5;
@@ -81,11 +84,11 @@ export function newFaces(g: Game, l: Level) { const have = new Set(people(g).map
 export const people = (g: Game) => g.isSandbox ? g.lentFolk ||= sandboxFolk() : profile.folk;
 const sandboxFolk = (): Folk[] => Array.from({ length: 16 }, (_, i) => ({ story: i > 7 ? 3 : 0, name: FOLK_NAMES[i % FOLK_NAMES.length], trade: FOLK_TRADES[i] || 'dreamer', color: ['#c98a5a', '#7a9ac0', '#b06a8a', '#8ab07a', '#c0a85a', '#8a7ac0'][i % 6], role: i < 5 ? COMPANION_TEMPLATES[i].role : undefined }));
 export function visitTown(g: Game, quiet = false) {
-    if (g.town || g.trial || g.daily || g.custom) return; const folk = people(g), asks = [...active(g), ...waiting(g)].map(f => folk.indexOf(f)), pals = friends(g), beasts = mounts(g), done = folk.filter(taleDone).length, dawn = !g.isSandbox && profile.endings.includes('dawn'), gate = g.isSandbox || charted() > 0, key = `${gate}:${g.currentDepth}:${folk.length}:${profile.heroes.length}:${asks}:${pals.length}:${beasts.length}:${done}:${dawn}`;
+    if (g.town || g.trial || g.daily || g.custom) return; const folk = people(g), asks = [...active(g), ...waiting(g)].map(f => folk.indexOf(f)), pals = friends(g), beasts = mounts(g), done = folk.filter(taleDone).length, dawn = !g.isSandbox && profile.endings.includes('dawn'), gate = g.isSandbox || charted() > 0, key = `${gate}:${g.currentDepth}:${folk.length}:${profile.heroes.length}:${asks}:${pals.length}:${beasts.length}:${done}:${dawn}:${festivalOf(g.currentDepth).id}`;
     g.town = { home: g.level, x: g.player.x, y: g.player.y };
-    if (g.townKey !== key || !g.townLevel) { g.townKey = key; g.townLevel = seeded(`${g.seed}:town:${key}`, () => buildTown(g.currentDepth, folk, g.isSandbox ? COMPANION_TEMPLATES.map(c => c.role) : profile.heroes, { friends: pals, mounts: beasts, want: asks, dawn, gate })); }
+    if (g.townKey !== key || !g.townLevel) { g.townKey = key; g.townLevel = seeded(`${g.seed}:town:${key}`, () => buildTown(g.currentDepth, folk, g.isSandbox ? COMPANION_TEMPLATES.map(c => c.role) : profile.heroes, { friends: pals, mounts: beasts, want: asks, dawn, gate })); dressTown(g.townLevel, festivalOf(g.currentDepth)); }
     g.floorRules(); g.moveTo(g.townLevel, g.townLevel.spawnX, g.townLevel.spawnY); if (quiet) return;
-    const next = nextBuilding(folk.length); audio.play('portal'); g.ui.toast('Lanternrest', 'big', folk.length ? `${folk.length} ${folk.length === 1 ? 'person lives' : 'people live'} here${next ? ` · ${next.name} at ${next.at}` : ''}` : 'An empty island with the fire lit. Send people home to it'); g.log('The wind smells of bread. You are home.'); g.save();
+    const next = nextBuilding(folk.length); audio.play('portal'); g.ui.toast('Lanternrest', 'big', folk.length ? `${folk.length} ${folk.length === 1 ? 'person lives' : 'people live'} here${next ? ` · ${next.name} at ${next.at}` : ''}` : 'An empty island with the fire lit. Send people home to it'); g.log(`The wind smells of bread. ${festivalOf(g.currentDepth).name} is on in the square.`); g.save();
 }
 export function leaveTown(g: Game) {
     const t = g.town; if (!t) return; g.town = null; g.level = t.home; g.floorRules(); g.moveTo(t.home, t.x, t.y); audio.play('portal'); g.fx.burst('implode', t.x, t.y, '#ffd98a', 0.6, { r: 120 }); g.ui.toast(`Floor ${g.currentDepth}`, 'big', t.home.biomeAt(t.x, t.y).name); g.save();
@@ -120,7 +123,8 @@ export function useBuilding(g: Game, e: Entity) {
         case 'hearth': g.roster.forEach(c => { if (c.downed) g.revive(c); c.heal(c.maxHp); c.burnTimer = c.poisonTimer = 0; for (const k in c.cooldowns) c.cooldowns[k] = 0; }); g.fx.burst('heal_burst', g.player.x, g.player.y, '#ffd98a', 1); audio.play('heal'); g.ui.toast('Rested', '', 'Everyone is whole again'); g.save(); break;
         case 'stall': { const m = g.level.entities.find(o => o.type === 'npc'); if (m) g.ui.openMerchant(m); break; }
         case 'workshop': g.ui.openWorkbench(e); break;
-        case 'garden': if (!ready(g, b.id)) { later(); break; } spend(g, b.id); for (let i = 0; i < 2; i++) g.drop(e.x, e.y, { ...ITEM_POOL.health_potion }, 50); g.fx.spray(e.x, e.y, '#ffb3e2', 24, 200); audio.play('heal'); g.ui.toast('Fresh from the beds', '', 'Two healing potions'); break;
+        case 'cafe': openCafe(g, e); break;
+        case 'garden': if (!ready(g, b.id)) { later(); break; } spend(g, b.id); for (let i = 0; i < 2; i++) g.drop(e.x, e.y, { ...ITEM_POOL.health_potion }, 50); g.fx.spray(e.x, e.y, '#ffb3e2', 24, 200); audio.play('heal'); g.ui.toast('Fresh from the beds', '', `Two healing potions, and ${pickGarden(g).map(i => larderItem(i).icon).join(' ')} for the larder`); break;
         case 'observatory': g.ui.openObservatory(e); break;
         case 'library': g.ui.openLibrary(e); break;
         case 'riftgate': if (!ready(g, b.id)) { later(); break; } g.ui.openChoice(e, 'THE RIFT GATE', 'The arch hums when you come close. Someone has tied ribbons to it, for luck. Three waves, one gift, and then supper.', [{ label: '🌀 Step through', run: () => { spend(g, b.id); openRift(g, { x: g.player.x, y: g.player.y, type: 'rift', dead: false }); } }, { label: 'Not today', run: () => 0 }]); break;

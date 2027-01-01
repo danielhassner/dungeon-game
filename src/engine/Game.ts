@@ -1,3 +1,6 @@
+import * as kitchen from './kitchen';
+import * as pets from './pets';
+import { tieRope } from './giant';
 import { COMPANION_NAMES, COMPANION_TEMPLATES } from '../data/companions';
 import { getRandomLoot, getRandomSpellbook, goldPile, ITEM_POOL, legendaryDrop, lootMood } from '../data/items';
 import { QUEST_POOL } from '../data/quests';
@@ -29,6 +32,7 @@ import { SONGS, songOfBoss } from '../data/music';
 import { rivalById } from '../data/rivals';
 import { STEEDS } from '../data/steeds';
 import * as haven from './town';
+import { thingLabel, useThing, type Mini } from './things';
 import type { Entity } from './entity';
 import { castLine, stopFishing, updateFishing, type Fishing } from './fishing';
 import { guestLine, leaveHome, USES, useFurniture } from './home';
@@ -43,7 +47,7 @@ import type { FieldEffect } from './FieldEffect';
 import * as journey from './journey';
 import { BTN, Pads } from './Pads';
 import { onHit, onKill, onLethal, react, scaleHit } from './powers';
-import { profile, saveProfile, type DailyInfo } from './profile';
+import { type Kitchen, type Nest, profile, saveProfile, type DailyInfo } from './profile';
 import { newSeed, rnd, seeded } from './rng';
 import { applyRules, difficultyOf, rules } from './rules';
 import { Fx } from './Fx';
@@ -61,7 +65,7 @@ export interface HitOptions {
     spell?: boolean; melee?: boolean; ranged?: boolean; dot?: boolean; quiet?: boolean; /** Dealt by a power, which cannot set off more powers. */ proc?: boolean;
     by?: any; color?: string; knock?: number; angle?: number;
 }
-const INTERACTIVE = ['npc', 'recruitable_npc', 'chest', 'stairs-down', 'stairs-up', 'shrine', 'fountain', 'well', 'rift', 'rift-home', 'relic', 'rune', 'mural', 'mirror', 'face', 'waystone', 'building', 'folk', 'statue', 'updraft', 'wild', 'champion', 'keepsake', 'last-door', 'prize', 'sign', 'jetty', 'skipper', 'windpost', 'gate', 'beacon', 'lever', 'hoard', 'furniture', 'way-out'];
+const INTERACTIVE = ['npc', 'recruitable_npc', 'chest', 'stairs-down', 'stairs-up', 'shrine', 'fountain', 'well', 'rift', 'rift-home', 'relic', 'rune', 'mural', 'mirror', 'face', 'waystone', 'building', 'folk', 'statue', 'updraft', 'wild', 'champion', 'keepsake', 'last-door', 'prize', 'sign', 'jetty', 'skipper', 'windpost', 'gate', 'beacon', 'lever', 'hoard', 'furniture', 'way-out', 'thing'];
 
 export class Game {
     readonly ctx: CanvasRenderingContext2D;
@@ -97,11 +101,13 @@ export class Game {
     /** Whatever you are in the middle of up there. */
     fishing: Fishing | null = null; race: Race | null = null; carry: Carry | null = null; lesson: Lesson | null = null;
     /** Indoors: the door you came in by, the song you chose, the piece in your hands, and the house the sandbox lends you. */
-    homeDoor: { x: number; y: number } | null = null; homeSong: string | null = null; ghost: { id: string; tx: number; ty: number; w: number; h: number; flip: boolean; flat: boolean; ok: boolean } | null = null; lentHouse: House | null = null;
+    homeDoor: { x: number; y: number } | null = null; homeSong: string | null = null; ghost: { id: string; tx: number; ty: number; w: number; h: number; flip: boolean; flat: boolean; ok: boolean } | null = null; lentHouse: House | null = null; lentKitchen: Kitchen | null = null; lentNest: Nest | null = null;
+    /** What everybody had for lunch, and who is trotting along behind you. */
+    meal: string | null = null; buddy: pets.Buddy | null = null;
     private advice = loadSettings().tips; private adviceWait = 6; setAdvice(on: boolean) { this.advice = on; }
     /** Abilities you asked to decide about later. */
     evoLater = new Set<string>(); readonly sky = newSky();
-    trial: journey.Trial | null = null; pet: journey.Pet | null = null;
+    trial: journey.Trial | null = null; /** A game, a shift, a voyage or a climb: anything with rules of its own. */ mini: Mini | null = null; pet: journey.Pet | null = null;
     /** Player two, when a friend has picked up a second controller. */
     second: Player | null = null; readonly pads = new Pads(); private menuPad: PadMenu; usingPad = false;
     /** The monster your companions were told to bring down first. */
@@ -137,7 +143,7 @@ export class Game {
             this.pendingBoons = s.pendingBoons || 0; this.rerolls = s.rerolls || 0; this.deepest = s.deepest || s.currentDepth; this.time = this.run.time;
             this.usedNames = new Set(s.usedNames); this.currentDepth = s.currentDepth;
             for (const l of s.levels) this.levels.set(l.depth, Level.deserialize(l));
-            this.pouch = s.pouch || {}; this.townUsed = s.townUsed || {}; if (!this.daily) this.levels.forEach(haven.placeWaystone);
+            this.pouch = s.pouch || {}; this.townUsed = s.townUsed || {}; this.meal = s.meal || null; if (!this.daily) this.levels.forEach(haven.placeWaystone);
             this.rival = s.rival || rivals.pickRival(this); this.ended = !!s.ended; const end = this.levels.get(FINAL_DEPTH); if (end) ending.placeDoor(this, end);
             this.level = this.levels.get(this.currentDepth)!; this.floorRules();
             this.log('Your saga continues...');
@@ -146,7 +152,7 @@ export class Game {
             if (!this.daily) { this.gold += 75 * (profile.perks.purse || 0); this.skillPoints += profile.perks.insight || 0; }
             this.rerolls = 1 + (this.daily ? 0 : profile.perks.foresight || 0); this.count('runs');
             this.log(`${CLASSES[this.hero.classId].icon} ${CLASSES[this.hero.classId].name}. ${CLASSES[this.hero.classId].story}`); this.log('You descend into the dark...');
-            this.rival = rivals.pickRival(this); errands.startGifts(this);
+            this.rival = rivals.pickRival(this); errands.startGifts(this); if (!this.isSandbox) profile.nest.pets.forEach(p => { p.fed = p.played = -1; });
             const taught = !!opts.lesson && !this.isSandbox && !this.daily; if (this.custom) this.enterCustom(this.custom); else if (taught) startLesson(this); else this.enterLevel(1, true);
             if (!this.custom && !taught) this.generateQuest(); this.save();
             if (this.rich) {
@@ -155,7 +161,7 @@ export class Game {
             }
         }
         this.cam = { x: this.player.x, y: this.player.y };
-        this.refreshLists(); this.updateMood(); this.pet = journey.newPet(this.hero);
+        this.refreshLists(); this.updateMood(); this.pet = journey.newPet(this.hero); this.buddy = pets.newBuddy(this); kitchen.reseason(this);
         this.level.updateFog(this.player.x, this.player.y);
         // Once somebody lives in Lanternrest, that is where you wake up.
         if (opts.save?.town) { [this.player.x, this.player.y] = opts.save.town; haven.visitTown(this, true); } else if (!opts.save && !this.daily && !this.isSandbox && !this.lesson && profile.folk.length) haven.visitTown(this);
@@ -201,7 +207,7 @@ export class Game {
         });
     }
     /** Gives up on whatever is going on in the sky. */
-    stopSky() { if (this.race) { endRace(this); audio.play('ui'); return true; } if (this.fishing) { stopFishing(this); return true; } return false; }
+    stopSky() { if (this.mini?.stop) { this.mini.stop(this); audio.play('ui'); return true; } if (this.race) { endRace(this); audio.play('ui'); return true; } if (this.fishing) { stopFishing(this); return true; } return false; }
     setKeyBind(action: string, code: string) { this.keyBinds[action] = code; saveBinds(this.keyBinds); }
 
     get isPaused() { return this.pauses.size > 0; }
@@ -239,7 +245,7 @@ export class Game {
     get floorHit() { return floorDmg(this.currentDepth) * rules.dmg; }
     /** You, and a friend if one has joined. */
     get humans() { return this.second && this.second !== this.player ? [this.player, this.second] : [this.player]; }
-    isSafe() { return !this.isGameOver && !this.trial && !this.race && !(this.player.air > 0) && !this.foes.some(e => e.awake && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 800); }
+    isSafe() { return !this.isGameOver && !this.trial && !this.race && !this.mini && !(this.player.air > 0) && !this.foes.some(e => e.awake && Math.hypot(e.x - this.player.x, e.y - this.player.y) < 800); }
     refreshLists() {
         const es = this.level.entities;
         this.foes = es.filter(e => e.type === 'enemy' && !e.dead);
@@ -262,7 +268,7 @@ export class Game {
 
         this.roster.forEach(c => c.tick(dt, this));
         if (this.isGameOver) return;
-        const ctl = this.playerControls(); if (this.fishing) updateFishing(this, this.fishing, dt, ctl); else if (!this.player.downed) this.player.control(dt, this, ctl);
+        const ctl = this.playerControls(); if (this.mini?.drive) this.mini.drive(this, dt, ctl); else if (this.fishing) updateFishing(this, this.fishing, dt, ctl); else if (!this.player.downed) this.player.control(dt, this, ctl);
         if (this.second && !this.second.downed && this.pads.second) this.second.control(dt, this, this.pads.second.controls(this.second, this));
         if (this.level !== level) return; // Took the stairs.
         level.updateFog(this.player.x, this.player.y, this.player.blindTimer > 0 ? 3 : (level.weather === 'fog' ? 7 : 11) + errands.keenEyes(this) + (glide.hasPerk(this.player, 'light') ? 2 : 0), this.second && !this.second.downed ? this.second : undefined);
@@ -279,8 +285,8 @@ export class Game {
             if (this.isGameOver) return;
         }
         this.separate(); journey.updateHazards(this); updateSky(this, this.sky, dt); if (this.town && !this.trial) haven.updateTown(this, dt);
-        if (this.pet) journey.updatePet(this, this.pet, dt);
-        if (this.carry) updateCarry(this, this.carry, dt); if (this.lesson) updateLesson(this, this.lesson, dt); else if (this.trial) journey.updateTrial(this, this.trial, dt); rivals.updateRace(this, dt);
+        if (this.pet) journey.updatePet(this, this.pet, dt); if (this.level.indoors) pets.updateCritters(this, dt); else if (this.buddy && !this.mini?.alone) pets.updateBuddy(this, this.buddy, dt);
+        if (this.carry) updateCarry(this, this.carry, dt); if (this.lesson) updateLesson(this, this.lesson, dt); else if (this.trial && !this.mini) journey.updateTrial(this, this.trial, dt); if (this.mini) this.mini.update(this, dt); if (this.level !== level) return; rivals.updateRace(this, dt);
         for (const list of [this.portals, this.fields, this.projectiles] as { update: (...a: any[]) => void }[][]) list.forEach(o => list === (this.portals as any) ? (o as Portal).update(dt, this.player, this) : o.update(dt, this));
         this.portals = this.portals.filter(o => o.life > 0);
         this.fields = this.fields.filter(o => o.life > 0);
@@ -294,7 +300,8 @@ export class Game {
         // With two players the camera sits between them and backs off as they spread out.
         const two = this.second && !this.second.downed && !this.player.downed ? this.second : null, cx = two ? (two.x + this.player.x) / 2 : this.player.x, cy = two ? (two.y + this.player.y) / 2 : this.player.y, apart = two ? Math.hypot(two.x - this.player.x, two.y - this.player.y) : 0;
         if (two && apart > 820) { const s = level.freeSpot(this.player.x + 40, this.player.y + 40); two.x = s.x; two.y = s.y; this.fx.spray(s.x, s.y, two.displayColor(), 20); audio.play('dash'); }
-        const z = this.baseZoom * (1 - clamp((apart - 320) / 1500, 0, 0.3)); this.zoom += (z - this.zoom) * f * 0.4;
+        const z = this.baseZoom * (1 - clamp((apart - 320) / 1500, 0, 0.3)) * (this.mini?.zoom || 1), look = this.mini?.look as { x: number; y: number } | undefined; this.zoom += (z - this.zoom) * f * 0.4;
+        if (look) { this.cam.x += (look.x - this.cam.x) * f * 0.35; this.cam.y += (look.y - this.cam.y) * f * 0.35; return; }
         this.cam.x += (cx + (two ? 0 : clamp((m.x - this.player.x) * lead, -45, 45)) - this.cam.x) * f;
         this.cam.y += (cy + (two ? 0 : clamp((m.y - this.player.y) * lead, -45, 45)) - this.cam.y) * f;
 
@@ -311,7 +318,7 @@ export class Game {
 
     /** Says something useful, if there is something useful to say and nobody is busy. */
     private advise() {
-        if (--this.adviceWait > 0 || !this.advice || this.isSandbox || this.trial || this.race || this.fishing || this.carry || this.ui.anyWindow || this.boss) return; const t = nextTip(this); if (!t) return; this.adviceWait = 14; profile.tips.push(t.id); this.ui.hint(t.text(this)); }
+        if (--this.adviceWait > 0 || !this.advice || this.isSandbox || this.trial || this.race || this.mini || this.fishing || this.carry || this.ui.anyWindow || this.boss) return; const t = nextTip(this); if (!t) return; this.adviceWait = 14; profile.tips.push(t.id); this.ui.hint(t.text(this)); }
     /** Keeps monsters from stacking on top of each other. */
     private separate() {
         const near = this.foes.filter(e => e.awake && !e.disguised);
@@ -471,6 +478,7 @@ export class Game {
     private gameOver() {
         // It never wanted anybody to die down here. It puts you back outside its door.
         if (this.trial?.last) { const t = this.trial; this.trial = null; this.roster.forEach(c => { c.downed = false; c.hp = c.maxHp * 0.5; }); this.moveTo(t.home, t.x, t.y); audio.play('portal'); this.ui.toast('You wake up outside the door', 'big', 'Somebody has put a blanket over you'); return; }
+        if (this.mini?.lose) { this.mini.lose(this); return; }
         if (this.trial?.ruin) { wakeOutside(this, this.trial); return; }
         this.isGameOver = true; audio.play('death'); audio.intensity = 0;
         this.log('You have been eviscerated...');
@@ -582,7 +590,7 @@ export class Game {
     }
     private bossDefeated(e: Entity) {
         this.level.bossAlive = false; this.run.bosses++; this.skillPoints += 2; this.count('bosses'); this.slowmo = 0.9; this.gainEmbers(6 + this.currentDepth); this.fx.burst('ult', e.x, e.y, e.baseColor!, 1.6);
-        journey.storyEvent(this, 'boss'); journey.speak(this, 'boss'); if (!this.trial) this.pendingBoons++;
+        journey.storyEvent(this, 'boss'); journey.speak(this, 'boss'); if (!this.trial) this.pendingBoons++; kitchen.digest(this);
         this.fx.kick(26); audio.play('victory'); this.trackQuest('boss');
         this.level.entities.forEach(o => { if (o.type === 'enemy' && o.summoned) this.fx.after(Math.random(), () => this.kill(o, false)); });
         this.log(`${e.enemyType} is slain! The way down opens. (+2 Skill Points)`);
@@ -624,7 +632,7 @@ export class Game {
 
     // ── Interaction ────────────────────────────────────────────────────────
     private updatePrompt() {
-        const p = this.player; this.prompt = null; let best = 118; if (this.fishing || this.race) return;
+        const p = this.player; this.prompt = null; let best = 118; if (this.fishing || this.race || this.mini?.quiet) return;
         // Player two can only lend a hand up; everything else would interrupt player one.
         if (this.second && !this.second.downed && this.pads.second?.hit(BTN.a) && !this.pads.second.down(BTN.rb) && !this.pads.second.down(BTN.lb) && !this.pads.second.down(BTN.lt)) { const s = this.second, c = this.roster.find(r => r.downed && Math.hypot(r.x - s.x, r.y - s.y) < 118); if (c) this.revive(c); }
         const offer = (x: number, y: number, label: string, run: () => void, bias = 0) => { const d = Math.hypot(p.x - x, p.y - y) + bias; if (d < best) { best = d; this.prompt = { x, y, label, run }; } };
@@ -672,6 +680,7 @@ export class Game {
             case 'lever': return 'Turn the floor over';
             case 'hoard': return e.id === 'mill' ? 'Say that work is over' : `Take ${e.name}`;
             case 'way-out': return 'Go outside';
+            case 'thing': return thingLabel(this, e);
             case 'furniture': { const u = furnitureById(e.id)?.use; return u ? USES[u] : ''; }
             default: return e.isCorpse ? 'Loot remains' : e.isSpecial ? 'Open vault chest' : 'Open chest';
         }
@@ -729,6 +738,7 @@ export class Game {
             case 'lever': pullLever(this, e); break;
             case 'hoard': takeHoard(this, e); break;
             case 'way-out': leaveHome(this); break;
+            case 'thing': useThing(this, e); break;
             case 'furniture': useFurniture(this, e); break;
             case 'updraft': if (e.asleep) { audio.play('deny'); this.fx.text(e.x, e.y, 'Something here has to be lit first', '#b9c4e8', 15, 70); } else if (e.toX === undefined) glide.takeOff(this, 2.4); else glide.takeOff(this, Math.max(2.4, Math.hypot(e.toX - this.player.x, e.toY - this.player.y) / 560 * 1.7), { x: e.toX, y: e.toY }); break;
             case 'wild': if (e.tame) { glide.chooseMount(this, e.id); this.ui.toast(`${STEEDS[e.id].icon} ${STEEDS[e.id].name} will carry you`); audio.play('pickup'); } else glide.meetWild(this, e); break;
@@ -770,7 +780,7 @@ export class Game {
     recruit(e: Entity) {
         if (this.party.length >= 3) { this.log('Your party is full! (Max 3)'); audio.play('deny'); return false; }
         const c = Player.companion(e, Math.max(1, this.hero.level));
-        this.party.push(c); journey.placeRelics(this); e.dead = true;
+        this.party.push(c); kitchen.reseason(this); journey.placeRelics(this); e.dead = true;
         this.fx.burst('heal_burst', c.x, c.y, c.color, 0.9); audio.play('quest');
         this.log(`${c.name} joined your party!`); this.ui.toast(`${c.name} joins you`);
         return true;
@@ -805,7 +815,7 @@ export class Game {
             journey.setLootMood(this); if (this.daily) { lootMood.sets = []; lootMood.legend = 0; }
             const way = path || pathsTo(this.seed, d)[0];
             this.levels.set(d, seeded(`${this.seed}:${d}:${way.kind}:${way.biome}`, () => { const omen = this.isSandbox ? null : journey.rollOmen(d); this.floorRules(d, { path: way, weather: way.weather }, omen); const l = new Level(d, { sandbox: this.isSandbox, companion: () => this.rollCompanion(), path: way }); l.omen = omen; return l; }));
-            if (!this.daily) { const l = this.levels.get(d)!; haven.placeWaystone(l); rivals.placeRival(this, l); errands.placeKeepsake(this, l); haven.newFaces(this, l); }
+            if (!this.daily) { const l = this.levels.get(d)!; haven.placeWaystone(l); rivals.placeRival(this, l); errands.placeKeepsake(this, l); haven.newFaces(this, l); pets.layEgg(this, l); kitchen.sow(this, l); tieRope(this, l); }
             // The dungeon notices when you bring friends.
             const n = this.party.length; if (n) for (const e of this.levels.get(d)!.entities) if (e.type === 'enemy') { const k = 1 + n * (e.boss !== undefined ? 0.24 : 0.16); e.hp = Math.round(e.hp! * k); e.maxHp = Math.round(e.maxHp! * k); }
         }
@@ -817,7 +827,7 @@ export class Game {
         this.moveTo(level, at.x, at.y);
         if (d > this.deepest) { if (d > 1) { this.pendingBoons++; this.gainEmbers(2 + Math.floor(d / 2)); journey.storyEvent(this, 'floors'); } this.deepest = d; }
         journey.placeRelics(this);
-        this.trackQuest('depth', undefined, d); errands.news(this, 'depth', undefined, d); errands.floorGifts(this, fresh); rivals.endRace(this); if (fresh) rivals.friendArrives(this); if (fresh && level.hint) this.fx.after(2.4, () => this.ui.toast('Keep an eye out', '', level.hint!));
+        if (fresh) pets.warmEggs(this); this.trackQuest('depth', undefined, d); errands.news(this, 'depth', undefined, d); errands.floorGifts(this, fresh); rivals.endRace(this); if (fresh) rivals.friendArrives(this); if (fresh && level.hint) this.fx.after(2.4, () => this.ui.toast('Keep an eye out', '', level.hint!));
         this.refreshLists();
         const biome = level.biomeAt(at.x, at.y).name;
         this.log(`Floor ${d}: ${biome}`); const sky = WEATHERS[level.weather], turn = down && d % 3 === 1 && d > 1; this.ui.toast(`Floor ${d}`, 'big', level.path ? `${level.path.name} · ${sky.icon} ${sky.name}` : biome); this.log(`${seasonOf(d).icon} ${seasonOf(d).name}. ${sky.name}: ${sky.desc}`); if (turn) this.fx.after(1.4, () => this.ui.toast(`${seasonOf(d).icon} ${seasonOf(d).name} has come`, '', seasonOf(d).desc));
@@ -836,7 +846,7 @@ export class Game {
 
     /** Puts everyone somewhere, on this floor or another, and clears whatever was in the air. */
     moveTo(level: Level, x: number, y: number) {
-        this.level = level; this.focus = null; this.fishing = null; this.race = null; this.ghost = null;
+        this.level = level; this.focus = null; this.fishing = null; this.race = null; this.mini = null; this.ghost = null;
         this.projectiles = []; this.fields = []; this.portals = []; this.portalMark = null; this.fx.clear();
         this.roster.forEach((c, i) => {
             if (c.downed) { c.downed = false; c.hp = c.maxHp * 0.3; }
@@ -845,14 +855,14 @@ export class Game {
             c.x = s.x; c.y = s.y; c.invuln = 1.2; c.order = 'follow'; c.safe = null; c.vx = c.vy = 0;
         });
         const p = this.player; level.invalidate(); level.updateFog(p.x, p.y); level.updateFlow(p.x, p.y);
-        this.cam = { x: p.x, y: p.y }; if (this.pet) { this.pet.x = p.x - 40; this.pet.y = p.y - 40; }
+        this.cam = { x: p.x, y: p.y }; if (this.pet) { this.pet.x = p.x - 40; this.pet.y = p.y - 40; } if (this.buddy) { this.buddy.x = p.x + 38; this.buddy.y = p.y + 30; }
         this.refreshLists(); this.updateMood();
     }
     updateMood() { this.mood = this.level.biomeMap[Math.floor(this.player.y / TILE)]?.[Math.floor(this.player.x / TILE)] || 'crypt'; this.pickSong(); }
     /** A guardian's own song while it is awake, and otherwise the song of the land. */
     private pickSong() {
         const t = this.trial, b = this.boss; if (t?.last) { if (!t.done) audio.setTheme(b ? 'last' : null, 1.2); return; }
-        audio.setTheme(b ? songOfBoss(b.boss!) : t?.duel && !t.done ? 'rival' : this.level.indoors && this.homeSong && SONGS[this.homeSong] ? this.homeSong : t?.lesson ? 'haven' : this.town && !t ? this.level.dawn ? 'dawn' : 'haven' : SONGS[this.mood] ? this.mood : 'crypt', b ? 0.9 : 2.4);
+        audio.setTheme(this.mini?.song && SONGS[this.mini.song] ? this.mini.song : b ? songOfBoss(b.boss!) : t?.duel && !t.done ? 'rival' : this.level.indoors && this.homeSong && SONGS[this.homeSong] ? this.homeSong : t?.lesson ? 'haven' : this.town && !t ? this.level.dawn ? 'dawn' : 'haven' : SONGS[this.mood] ? this.mood : 'crypt', b ? 0.9 : 2.4);
     }
 
     // ── Orders ─────────────────────────────────────────────────────────────
@@ -968,7 +978,7 @@ export class Game {
         return {
             version: SAVE_VERSION, savedAt: Date.now(), sandbox: this.isSandbox, currentDepth: this.currentDepth, gold: this.gold, skillPoints: this.skillPoints, quest: this.quest,
             difficulty: this.difficulty.id, daily: this.daily, seed: this.seed, pendingBoons: this.pendingBoons, rerolls: this.rerolls, deepest: this.deepest,
-            rival: this.rival, ended: this.ended, pouch: this.pouch, townUsed: this.townUsed, town: this.town ? [this.town.x, this.town.y] : null,
+            rival: this.rival, ended: this.ended, pouch: this.pouch, townUsed: this.townUsed, meal: this.meal, town: this.town ? [this.town.x, this.town.y] : null,
             hero: this.hero.serialize(), party: this.party.map(p => p.serialize()), controlled: this.roster.indexOf(this.player),
             run: this.run, won: this.won, usedNames: [...this.usedNames], levels: [...this.levels.values()].map(l => l.serialize())
         };

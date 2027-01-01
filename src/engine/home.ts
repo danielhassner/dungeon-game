@@ -5,6 +5,8 @@ import type { Entity } from './entity';
 import type { Game } from './Game';
 import { pick, TILE } from './iso';
 import { AIR, BLOCKED, FLOOR, Level, WALL } from './Level';
+import { openEasel } from './painting';
+import { bringOut, pets } from './pets';
 import { profile, saveProfile, type House, type Placed } from './profile';
 
 /** Your house: built from a list, like the town around it. */
@@ -48,18 +50,18 @@ export function buildHome(h: House, depth: number): Level {
 }
 const standing = (p: Placed): Entity => { const f = furnitureById(p.id), r = room(p.r), [w, d] = span(f, p.f); return { x: (r.x + p.x + w / 2) * TILE, y: (r.y + p.y + d / 2) * TILE, type: 'furniture', id: p.id, name: f.name, flip: p.f, flat: f.flat, put: p, dead: false }; };
 /** After something moved: the same people in the same places, and a new room around them. */
-export function rebuild(g: Game) { const old = g.level, l = buildHome(house(g), g.currentDepth); l.entities.push(...old.entities.filter(e => e.type === 'folk')); g.level = l; for (const o of [...g.roster, ...l.entities.filter(e => e.type === 'folk')]) if (l.blocked(o.x, o.y, 14)) { const s = l.freeSpot(o.x, o.y); o.x = s.x; o.y = s.y; } l.invalidate(); }
+export function rebuild(g: Game) { const old = g.level, l = buildHome(house(g), g.currentDepth); l.entities.push(...old.entities.filter(e => e.type === 'folk' || e.type === 'thing')); g.level = l; for (const o of [...g.roster, ...l.entities.filter(e => e.type === 'folk' || e.type === 'thing')]) if (l.blocked(o.x, o.y, 14)) { const s = l.freeSpot(o.x, o.y); o.x = s.x; o.y = s.y; } l.invalidate(); }
 
 export function enterHome(g: Game) {
     const h = house(g), first = !g.isSandbox && firstVisit(h); if (first) saveProfile(); g.carry = null; const l = buildHome(h, g.currentDepth), p = g.player; g.homeDoor = { x: p.x, y: p.y }; g.roster.forEach(c => { c.mounted = null; }); g.moveTo(l, l.spawnX, l.spawnY); audio.play('door');
     // Somebody usually drops by.
     const folk = g.isSandbox ? g.lentFolk || [] : profile.folk; if (folk.length && cosy(h) > 2) for (let i = 0; i < Math.min(2, folk.length); i++) { const who = Math.floor(Math.random() * folk.length), f = folk[who]; if (i && l.entities.some(e => e.type === 'folk' && e.who === who)) continue; const s = l.freeSpot(mid(12 + i * 3, 12).x, mid(12, 13).y); l.entities.push({ ...s, type: 'folk', name: f.name, role: f.role, trade: f.trade, color: f.color, child: f.trade === 'first one lost' || undefined, who, seed: who, wait: 1 + i, guest: true, dead: false }); }
-    g.ui.toast('Your house', 'big', first ? 'It is small, and it is yours. Somebody has left you a rug' : cosy(h) > 20 ? 'People talk about it in other towns' : cosy(h) > 9 ? 'Warm, and full of things with stories' : 'There is room for more'); if (g.homeSong) g.updateMood(); g.ui.homeButton();
+    bringOut(g, l); g.ui.toast('Your house', 'big', first ? 'It is small, and it is yours. Somebody has left you a rug' : cosy(h) > 20 ? 'People talk about it in other towns' : cosy(h) > 9 ? 'Warm, and full of things with stories' : 'There is room for more'); if (g.homeSong) g.updateMood(); g.ui.homeButton();
 }
 export function leaveHome(g: Game) { if (!g.level.indoors || !g.townLevel) return; g.ui.closeHome(); const d = g.homeDoor || { x: g.townLevel.spawnX, y: g.townLevel.spawnY }; g.moveTo(g.townLevel, d.x, d.y); audio.play('door', 0.7); g.ui.homeButton(); g.save(); }
 
 // ── Furniture that does something ──────────────────────────────────────────
-export const USES: Record<NonNullable<Furniture['use']>, string> = { sleep: 'Lie down', music: 'Choose a song', mirror: 'Look in the mirror', read: 'Take down a book', tank: 'Look at the fish', clock: 'Ask her the time', globe: 'Spin the globe', sit: 'Sit for a moment', pet: 'See who is in it', piano: 'Play something', stove: 'See what is cooking', scope: 'Look through it', look: 'Look closer' };
+export const USES: Record<NonNullable<Furniture['use']>, string> = { sleep: 'Lie down', music: 'Choose a song', mirror: 'Look in the mirror', read: 'Take down a book', tank: 'Look at the fish', clock: 'Ask her the time', globe: 'Spin the globe', sit: 'Sit for a moment', pet: 'See who is in it', piano: 'Play something', stove: 'See what is cooking', scope: 'Look through it', nest: 'Look in the nest', paint: 'Look into the painting', look: 'Look closer' };
 export function useFurniture(g: Game, e: Entity) {
     const f = furnitureById(e.id), h = house(g), p = g.player, say = (t: string, s = '') => { g.ui.toast(t, '', s); audio.play('ui'); };
     switch (f.use) {
@@ -76,9 +78,12 @@ export function useFurniture(g: Game, e: Entity) {
         case 'sit': p.heal(p.maxHp * 0.1, g); g.fx.text(p.x, p.y, pick(['Ahh', 'That is better', 'Five more minutes']), '#ffe9c0', 15, 90); audio.play('heal', 0.5); break;
         case 'pet': say(g.pet ? 'It turns round three times and lies down' : 'There is a warm patch, but nobody in it', g.pet ? 'You are not allowed to move now' : 'Familiars can be found in the Sanctum'); break;
         case 'piano': { [0, 4, 7, 12, 9, 7].forEach((_, i) => g.fx.after(i * 0.17, () => { audio.play('coin', 0.5); g.fx.text(e.x + (Math.random() - 0.5) * 60, e.y, pick(['♪', '♫', '♩']), pick(['#ffe27a', '#ffb3e2', '#8fe4ff']), 20, 80); })); g.fx.after(1.1, () => g.level.entities.filter(o => o.type === 'folk').forEach(o => { o.say = pick(['“Again! Again!”', '“I know that one.”', '“That was nearly a song.”']); o.sayTimer = 3.6; })); break; }
-        case 'stove': if ((g.townUsed.stove ?? -1) >= g.run.bosses) { say('Nearly ready', 'After the next guardian falls'); return; } g.townUsed.stove = g.run.bosses; g.roster.forEach(c => { c.hasteTimer = Math.max(c.hasteTimer, 60); c.regenTimer = Math.max(c.regenTimer, 20); }); say('Soup', 'You feel quick and warm for a minute'); audio.play('potion'); break;
+        case 'stove': g.ui.openChoice(e, 'THE STOVE', 'Something is always nearly ready.', [{ label: '🍳 Cook something', run: () => g.ui.kitchen.open(g, e) }, { label: '🥄 Just have some soup', run: () => soup(g, say) }]); break;
+        case 'paint': openEasel(g, e); break;
+        case 'nest': say('A nest', pets(g).eggs.length ? 'Somebody in there is snoring' : pets(g).pets.length ? 'Still warm' : 'Find an egg on an island in the sky, and bring it here'); break;
         case 'scope': { const n = profile.sky.ruins.length; say(n ? `${n} small ${n === 1 ? 'light' : 'lights'}, a long way off` : 'Dark. Mostly dark', n >= 3 ? 'All of them. You did that' : 'There is room for more'); break; }
     }
 }
+function soup(g: Game, say: (t: string, s?: string) => void) { if ((g.townUsed.stove ?? -1) >= g.run.bosses) { say('Nearly ready', 'After the next guardian falls'); return; } g.townUsed.stove = g.run.bosses; g.roster.forEach(c => { c.hasteTimer = Math.max(c.hasteTimer, 60); c.regenTimer = Math.max(c.regenTimer, 20); }); say('Soup', 'You feel quick and warm for a minute'); audio.play('potion'); }
 export function guestLine(g: Game) { const h = house(g), ids = new Set(h.put.map(p => p.id.split(':')[0])); return pick(VISIT_LINES.filter(([id]) => !id || ids.has(id)))[1]; }
 export const skinsFor = (g: Game) => Object.keys(SKINS).filter(k => g.isSandbox || ['library', 'haven', 'crypt', 'void', 'garden', 'golden'].includes(k) || profile.songs.includes(k));

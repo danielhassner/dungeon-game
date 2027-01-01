@@ -14,22 +14,31 @@ export interface Profile {
     /** Creatures that carry you, other adventurers, endings you have seen, and songs you have heard. */
     mounts: string[]; mount: string | null; rivals: Record<string, Bond>; endings: string[]; songs: string[];
     /** What you have done between the islands, and how your own house looks. */
-    sky: SkyLog; home: House; /** Small pieces of advice already given, and whether the first lesson is behind you. */ tips: string[]; taught: boolean;
-    stats: { fish: number; rings: number; furnished: number; glides: number; tales: number; races: number; duels: number; puzzles: number; secrets: number; crafts: number; evolutions: number; finales: number; kills: number; deepest: number; bosses: number; wins: number; parries: number; dodges: number; reactions: number; ultimates: number; rifts: number; wishes: number; runs: number };
+    sky: SkyLog; home: House; /** The larder and the café, creatures you are raising, your ship, and everything else Lanternrest keeps for you. */ kitchen: Kitchen; nest: Nest; ship: ShipLog;
+    /** Medals from each season's festival, paintings you have been inside, giants you have helped, letters you liked, and what you said about your runs. */ fests: Record<string, number>; canvases: string[]; giants: string[]; hearts: string[]; verdicts: Verdict[]; /** Small pieces of advice already given, and whether the first lesson is behind you. */ tips: string[]; taught: boolean;
+    stats: { meals: number; served: number; hatched: number; games: number; letters: number; voyages: number; fish: number; rings: number; furnished: number; glides: number; tales: number; races: number; duels: number; puzzles: number; secrets: number; crafts: number; evolutions: number; finales: number; kills: number; deepest: number; bosses: number; wins: number; parries: number; dodges: number; reactions: number; ultimates: number; rifts: number; wishes: number; runs: number };
 }
 /** map: pieces ever found. dry: catches since the last one. job: how far down the skipper's list you are, n: progress, told: whether you have been asked yet. */
+/** What is in the larder, which recipes you have worked out, and the best evening the café ever had. */
+export interface Kitchen { larder: Record<string, number>; recipes: string[]; best: number; }
+export interface PetLog { kind: string; name: string; love: number; /** The guardian count when it last ate and last played. */ fed: number; played: number; }
+/** warm: how many floors an egg has been carried. along: which of your pets comes with you, by place in the list. */
+export interface Nest { eggs: { kind: string; warm: number }[]; pets: PetLog[]; along: number; seen: number; }
+/** stage: how much of her is built. lands: where you have been and done what needed doing. hull: what the last trip cost. */
+export interface ShipLog { name: string; stage: number; lands: string[]; met: string[]; best: number; }
+export interface Verdict { floor: number; cls: string; diff: string; won: boolean; feel: string; part: string; mins: number; }
 export interface SkyLog { fish: Record<string, { n: number; best: number }>; map: number; dry: number; ruins: string[]; medals: Record<string, number>; times: Record<string, number>; ghosts: Record<string, number[]>; job: number; n: number; told: boolean; }
 /** One piece of furniture standing somewhere: which, in which room, on which tile, and turned or not. */
 export interface Placed { id: string; r: string; x: number; y: number; f?: boolean; }
 export interface House { rooms: string[]; /** How many of each piece you have, standing or not. */ own: Record<string, number>; put: Placed[]; /** Floor and wallpaper by room. */ skin: Record<string, [string, string]>; }
 const KEY = 'dungeon_game_profile';
-const blank = (): Profile => ({ embers: 0, perks: {}, classes: Object.keys(CLASSES).filter(k => !CLASSES[k].cost), familiars: [], familiar: null, achievements: [], bestiary: {}, legends: [], daily: {}, folk: [], parts: {}, heroes: [], boardName: '', mounts: [], mount: null, rivals: {}, endings: [], songs: [], sky: { fish: {}, map: 0, dry: 0, ruins: [], medals: {}, times: {}, ghosts: {}, job: 0, n: 0, told: false }, home: { rooms: ['hall'], own: {}, put: [], skin: {} }, tips: [], taught: false, stats: { fish: 0, rings: 0, furnished: 0, glides: 0, tales: 0, races: 0, duels: 0, puzzles: 0, secrets: 0, crafts: 0, evolutions: 0, finales: 0, kills: 0, deepest: 0, bosses: 0, wins: 0, parries: 0, dodges: 0, reactions: 0, ultimates: 0, rifts: 0, wishes: 0, runs: 0 } });
+const blank = (): Profile => ({ embers: 0, perks: {}, classes: Object.keys(CLASSES).filter(k => !CLASSES[k].cost), familiars: [], familiar: null, achievements: [], bestiary: {}, legends: [], daily: {}, folk: [], parts: {}, heroes: [], boardName: '', mounts: [], mount: null, rivals: {}, endings: [], songs: [], sky: { fish: {}, map: 0, dry: 0, ruins: [], medals: {}, times: {}, ghosts: {}, job: 0, n: 0, told: false }, home: { rooms: ['hall'], own: {}, put: [], skin: {} }, kitchen: { larder: {}, recipes: [], best: 0 }, nest: { eggs: [], pets: [], along: -1, seen: 0 }, ship: { name: '', stage: 0, lands: [], met: [], best: 0 }, fests: {}, canvases: [], giants: [], hearts: [], verdicts: [], tips: [], taught: false, stats: { meals: 0, served: 0, hatched: 0, games: 0, letters: 0, voyages: 0, fish: 0, rings: 0, furnished: 0, glides: 0, tales: 0, races: 0, duels: 0, puzzles: 0, secrets: 0, crafts: 0, evolutions: 0, finales: 0, kills: 0, deepest: 0, bosses: 0, wins: 0, parries: 0, dodges: 0, reactions: 0, ultimates: 0, rifts: 0, wishes: 0, runs: 0 } });
 
 function load(): Profile {
     const b = blank();
     try {
         const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!s) return b;
-        return { ...b, ...s, classes: [...new Set([...b.classes, ...(s.classes || [])])], sky: { ...b.sky, ...s.sky }, home: { ...b.home, ...s.home }, stats: { ...b.stats, ...s.stats } };
+        return { ...b, ...s, classes: [...new Set([...b.classes, ...(s.classes || [])])], sky: { ...b.sky, ...s.sky }, home: { ...b.home, ...s.home }, kitchen: { ...b.kitchen, ...s.kitchen }, nest: { ...b.nest, ...s.nest }, ship: { ...b.ship, ...s.ship }, stats: { ...b.stats, ...s.stats } };
     } catch { return b; }
 }
 export const profile: Profile = load();

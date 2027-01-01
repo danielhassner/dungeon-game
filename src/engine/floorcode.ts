@@ -1,4 +1,4 @@
-import { BIOME_DB, ENEMY_DB } from '../data/world';
+import { ENEMY_DB, WILDS } from '../data/world';
 import { enchantItem, gearAt, getRandomLoot, getRandomSpellbook, goldPile, ITEM_POOL } from '../data/items';
 import { WEATHERS } from '../data/weather';
 import type { Item } from '../data/types';
@@ -14,7 +14,7 @@ export type Kind = typeof KINDS[number];
 export interface Thing { kind: Kind; x: number; y: number; /** A monster’s name, or a guardian’s number. */ who?: string; elite?: boolean; text?: string; }
 export interface Floor { name: string; author: string; size: number; depth: number; weather: string; tiles: number[]; lands: string[]; hazards: number[]; things: Thing[]; }
 export const LIMITS = { min: 20, max: 48, things: 300, name: 32, author: 20, text: 120, depth: 15, code: 24000 };
-export const LANDS = Object.keys(BIOME_DB).filter(b => b !== 'haven' && b !== 'first');
+export const LANDS = WILDS;
 /** New monsters go at the end of ENEMY_DB, or old codes would change. */
 export const BEASTS = Object.keys(ENEMY_DB);
 /** Only the guardians of the dungeon proper. Duels and endings stay where they belong. */

@@ -23,10 +23,14 @@ export const BIOME_DB: Record<string, Biome> = {
     // The town in the sky. Last in the list, and never rolled for a dungeon floor.
     'haven': { name: 'Lanternrest', floor: '#5f8a5a', wall: '#6a5a4a', enemyPool: ['Dream Moth'], decor: 'haven', accent: '#ffd98a', light: '#ffd9a0' },
     // Behind the last door.
-    'first': { name: 'The First Dark', floor: '#3a3c52', wall: '#2c2e42', enemyPool: ['Wraith'], decor: 'first', accent: '#c9cfff', light: '#ffcf8a' }
+    'first': { name: 'The First Dark', floor: '#3a3c52', wall: '#2c2e42', enemyPool: ['Wraith'], decor: 'first', accent: '#c9cfff', light: '#ffcf8a' },
+    // The backs of three very large animals.
+    'shellback': { name: 'Old Mossback', floor: '#6a7a4c', wall: '#55633f', enemyPool: ['Thornling'], decor: 'back-shell', accent: '#9fd07a', light: '#eaffb0' },
+    'furback': { name: 'Grandmother Winter', floor: '#c2d0e8', wall: '#a8b8d4', enemyPool: ['Ice Wraith'], decor: 'back-fur', accent: '#ffffff', light: '#dfefff' },
+    'skinback': { name: 'Mother of Small Stars', floor: '#4356ac', wall: '#33448c', enemyPool: ['Star Jelly'], decor: 'back-skin', accent: '#ffe9a8', light: '#a8c4ff' }
 };
 /** The places a dungeon floor can be made of. */
-export const WILDS = Object.keys(BIOME_DB).filter(k => k !== 'haven' && k !== 'first');
+export const WILDS = Object.keys(BIOME_DB).filter(k => !['haven', 'first', 'shellback', 'furback', 'skinback'].includes(k));
 
 /** Ground you should not stand on. `none` is 0, so the numbers can be saved as one digit per tile. */
 export const HAZARD = { none: 0, lava: 1, ice: 2, poison: 3, rift: 4 } as const;

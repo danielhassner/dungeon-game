@@ -14,6 +14,7 @@ const skies = new Map<string, HTMLCanvasElement>();
 const SKY: Record<string, [string, string, string]> = {
     crypt: ['#0b0f26', '#3a3f8a', '#7a4d9e'], ruins: ['#08161c', '#1f6a62', '#8fae5a'], magma: ['#1a0709', '#8a2a1a', '#e0782a'], frozen: ['#07142a', '#2a6fae', '#a5e4ff'], void: ['#0b0418', '#4a1a8a', '#c04ae0'], golden: ['#171007', '#8a5a1a', '#ffcf6a'],
     library: ['#0a0f20', '#3a4a9a', '#c08a5a'], sewers: ['#05130f', '#1a6a4a', '#8ae06a'], workshop: ['#140d0b', '#7a4022', '#e0a05a'], prison: ['#0a0b16', '#3a3f6a', '#7f6aae'], spectral: ['#061521', '#1f6a8f', '#9ff0ff'], garden: ['#0a1030', '#7a3a9e', '#ff9ae0'], astral: ['#060a24', '#3a4ad0', '#e08aff'], haven: ['#141236', '#7a4a9e', '#ffb07a'], first: ['#04050d', '#1c2150', '#4a4a8a'], dawn: ['#5a78c0', '#ffb07a', '#ffe9b0'],
+    shellback: ['#0c2430', '#2a7a8a', '#b8e07a'], furback: ['#101c3c', '#4a7ac0', '#d8c8ff'], skinback: ['#050824', '#3a3ac0', '#c07aff'],
 };
 /** A nebula, painted once for every biome. */
 export function nebula(biome: string) {

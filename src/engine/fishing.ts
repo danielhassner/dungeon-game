@@ -1,3 +1,4 @@
+import { stow } from './kitchen';
 import { biting, JUNK, PIECES, RUINS, type Fish } from '../data/isles';
 import { BIOME_DB } from '../data/world';
 import { seasonOf } from '../data/weather';
@@ -55,7 +56,7 @@ function landed(g: Game, f: Fishing) {
     const gold = Math.round(q.gold * (1 + g.currentDepth * 0.16) * (0.7 + f.size / q.size[1] * 0.6)), eat = EATS[q.eat], e: Entity = { x: p.x, y: p.y, type: 'relic', dead: false };
     g.ui.openCatch(e, q, `${f.size < 100 || q.id === 'fog' ? `${f.size} cm` : `${(f.size / 100).toFixed(2)} m`}`, first ? 'A new kind!' : record ? 'Your biggest yet!' : '', [
         { label: `🪙 Sell it (${gold} gold)`, run: () => { g.addGold(gold); } }, { label: `🍲 ${eat.label}`, run: () => { eat.run(g); audio.play('potion'); } },
-        { label: '🌊 Let it go (+1 ember)', run: () => { g.gainEmbers(1); g.fx.spray(f.x, f.y, q.color, 18, 180); audio.play('wish'); } },
+        { label: '🍳 Keep it for the kitchen', run: () => { stow(g, `fish:${q.id}`); g.fx.text(p.x, p.y, '🐟 For the larder', '#bfe8ff', 16, 80); audio.play('pickup'); } }, { label: '🌊 Let it go (+1 ember)', run: () => { g.gainEmbers(1); g.fx.spray(f.x, f.y, q.color, 18, 180); audio.play('wish'); } },
     ]);
 }
 const EATS: Record<Fish['eat'], { label: string; run: (g: Game) => void }> = {
