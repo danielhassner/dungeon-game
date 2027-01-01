@@ -157,7 +157,8 @@ export const RUINS: Ruin[] = [
         prize: 'Lull, the sky whale', gives: 'A whale calf to ride. It flies further than anything else alive.', done: 'You say that work is over. Something enormous lets out a breath. Then something smaller, behind it, swims out through the wall.',
     },
 ];
-export const ruinById = (id: string) => RUINS.find(r => r.id === id)!;
+/** Lands further out are drawn the same way, and add themselves here. */
+export const FAR: Ruin[] = []; export const ruinById = (id: string) => RUINS.find(r => r.id === id) || FAR.find(r => r.id === id)!;
 
 // ── The skipper’s list ─────────────────────────────────────────────────────
 export type JobGoal = 'catch' | 'below' | 'kinds' | 'carry' | 'race' | 'silver' | 'ruins';

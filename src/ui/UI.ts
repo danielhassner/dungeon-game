@@ -261,6 +261,7 @@ export class UI {
         setHtml($('status-row'), st.map(([, i, n]) => `<span title="${n}">${i}</span>`).join(''));
         this.updateParty(); this.updateQuest();
 
+        setClass($('game-view'), 'sailing', !!g.mini?.unseen);
         const b = g.boss, mb = g.mini?.bar?.(g) as [string, number] | undefined; setHidden($('boss-bar'), !b && !mb); if (mb) { setText($('boss-name'), mb[0]); setVar($('boss-hp'), 'width', `${(mb[1] * 100).toFixed(1)}%`); setClass($('boss-bar'), 'enraged', mb[1] < 0.2); } else
         if (b) { setText($('boss-name'), b.enemyType!); setVar($('boss-hp'), 'width', `${(b.hp! / b.maxHp! * 100).toFixed(1)}%`); setClass($('boss-bar'), 'enraged', b.hp! < b.maxHp! * 0.5); }
         setHidden($('pause-note'), !g.manualPause); setText($('pause-key'), `press ${keyLabel(g.keyBinds.pause)} to resume`);

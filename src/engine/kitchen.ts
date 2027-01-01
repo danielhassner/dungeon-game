@@ -9,6 +9,7 @@ import { pick, TILE } from './iso';
 import { leaveRift } from './journey';
 import { AIR, BLOCKED, FLOOR, Level, WALL } from './Level';
 import { pets } from './pets';
+import { landById } from '../data/ship';
 import { profile, saveProfile, type Kitchen } from './profile';
 import { teach, thing, type Mini } from './things';
 import { people } from './town';
@@ -23,7 +24,7 @@ export const known = (g: Game, id: string) => kitchen(g).recipes.includes(id);
 /** What the last meal, and whoever is trotting along behind you, do for everybody. */
 export function seasoning(g: Game): StatBag[] {
     const out: StatBag[] = [], m = g.meal && (g.meal === 'gruel' ? GRUEL : dishById(g.meal)); if (m) out.push(m.stats);
-    if (!g.daily && !g.custom) { const n = pets(g), p = n.pets[n.along], k = p && petById(p.kind); if (k) out.push(petPerk(k, p.love)); } return out;
+    if (!g.daily && !g.custom) { const n = pets(g), p = n.pets[n.along], k = p && petById(p.kind); if (k) out.push(petPerk(k, p.love)); if (!g.isSandbox) for (const id of profile.ship.lands) { const q = landById(id); if (q) out.push(q.stats); } } return out;
 }
 export function reseason(g: Game) { const s = seasoning(g); g.roster.forEach(c => { c.extras = s; c.recalc(); }); }
 /** Cooks what is in the pot and serves it to everyone there. */

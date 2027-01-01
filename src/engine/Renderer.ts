@@ -23,6 +23,7 @@ import { drawPet } from '../render/pets';
 import { clampHop, drawThing } from '../render/things';
 import '../render/festival';
 import '../render/paintings';
+import '../render/ship';
 import { drawWanderers } from '../render/giants';
 import { profile } from './profile';
 import { backMini, overMini, paintOver, underMini } from '../render/minis';
@@ -258,9 +259,9 @@ export class Renderer {
     // ── Sorted scene ───────────────────────────────────────────────────────
     private collect(seen: (x: number, y: number, m?: number) => boolean) {
         const { game: g } = this, { level } = g, L = this.list;
-        const add = (o: any, k: number) => { const x = isoX(o.x, o.y), y = isoY(o.x, o.y), big = o.w && k === 1; if (seen(x, y, big ? 280 : 90)) L.push({ d: big ? (o.tx + o.ty + (o.w + o.h) / 2) * TILE : o.x + o.y, k, x, y, ref: o }); };
+        const add = (o: any, k: number) => { const x = isoX(o.x, o.y), y = isoY(o.x, o.y), big = o.w && k === 1; if (seen(x, y, o.wide || (big ? 280 : 90))) L.push({ d: big ? (o.tx + o.ty + (o.w + o.h) / 2) * TILE : o.x + o.y, k, x, y, ref: o }); };
         for (const e of level.entities) if (!e.dead && !e.type.startsWith('stairs') && level.fogAt(e.x, e.y) === 2) add(e, 1);
-        for (const p of g.roster) if (p === g.player || level.fogAt(p.x, p.y) === 2) add(p, 2);
+        if (!g.mini?.unseen) for (const p of g.roster) if (p === g.player || level.fogAt(p.x, p.y) === 2) add(p, 2);
         if (g.pet && !g.mini?.alone) add(g.pet, 5); if (g.buddy && !level.indoors && !g.mini?.alone) add(g.buddy, 6);
         if (!g.allTwists.includes('lightsout')) for (const o of level.torches) if (level.fog[o.y][o.x] === 2) { const l = o.face === 'l', wx = (o.x + (l ? 0.5 : 1)) * TILE, wy = (o.y + (l ? 1 : 0.5)) * TILE, x = isoX(wx, wy), y = isoY(wx, wy) - 38; if (seen(x, y, 200)) L.push({ d: (o.x + o.y + 1) * TILE + 2, k: 3, x, y, ref: o }); }
     }

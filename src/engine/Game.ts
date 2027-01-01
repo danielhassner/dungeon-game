@@ -269,11 +269,11 @@ export class Game {
         this.roster.forEach(c => c.tick(dt, this));
         if (this.isGameOver) return;
         const ctl = this.playerControls(); if (this.mini?.drive) this.mini.drive(this, dt, ctl); else if (this.fishing) updateFishing(this, this.fishing, dt, ctl); else if (!this.player.downed) this.player.control(dt, this, ctl);
-        if (this.second && !this.second.downed && this.pads.second) this.second.control(dt, this, this.pads.second.controls(this.second, this));
+        if (this.second && !this.second.downed && this.pads.second && !this.mini?.unseen) this.second.control(dt, this, this.pads.second.controls(this.second, this));
         if (this.level !== level) return; // Took the stairs.
         level.updateFog(this.player.x, this.player.y, this.player.blindTimer > 0 ? 3 : (level.weather === 'fog' ? 7 : 11) + errands.keenEyes(this) + (glide.hasPerk(this.player, 'light') ? 2 : 0), this.second && !this.second.downed ? this.second : undefined);
         if (!level.isAir(this.player.x, this.player.y)) level.updateFlow(this.player.x, this.player.y);
-        if (!this.trial?.duel || this.trial.done) this.roster.filter(c => c !== this.player && c !== this.second).forEach((c, i) => updateCompanion(c, dt, this, i));
+        if (!this.mini?.unseen && (!this.trial?.duel || this.trial.done)) this.roster.filter(c => c !== this.player && c !== this.second).forEach((c, i) => updateCompanion(c, dt, this, i));
 
         for (const e of [...level.entities]) {
             if (e.dead) continue;

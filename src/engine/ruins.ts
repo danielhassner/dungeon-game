@@ -1,5 +1,8 @@
 import { RUINS, ruinById, type Ruin } from '../data/isles';
 import { getRandomLoot, goldPile, legendaryDrop } from '../data/items';
+import { landById } from '../data/ship';
+import { dressLand, landed } from './airship';
+import { thing } from './things';
 import { audio } from './Audio';
 import type { Entity } from './entity';
 import { charted } from './fishing';
@@ -15,13 +18,14 @@ import { hear } from './skipper';
 export function buildRuin(r: Ruin, depth: number): Level {
     const n = Math.max(r.map.length, ...r.map.map(s => s.length)) + 2, l = new Level(depth, {}, true, n), at = (x: number, y: number) => ({ x: (x + 0.5) * TILE, y: (y + 0.5) * TILE }), pairs: Record<string, [number, number][]> = {}; l.trial = true; l.weather = r.weather; let lamp = 0, stone = 0; l.swaps = []; l.grows = {};
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        const ch = r.map[y - 1]?.[x - 1] || ' ', e = at(x, y); l.biomeMap[y][x] = r.land; l.tiles[y][x] = ch === ' ' || ch === 'B' || 'abcd'.includes(ch) ? AIR : ch === '#' ? WALL : FLOOR; l.fog[y][x] = l.tiles[y][x] === AIR ? 0 : 1;
-        if (ch === 'A' || ch === 'B') l.swaps.push([x, y]); else if ('abcd'.includes(ch)) (l.grows[ch] ||= []).push([x, y]); else if (ch >= '1' && ch <= '9') (pairs[ch] ||= []).push([x, y]);
+        const ch = r.map[y - 1]?.[x - 1] || ' ', e = at(x, y); l.biomeMap[y][x] = r.land; l.tiles[y][x] = ch === ' ' || ch === 'B' || 'abcdefgh'.includes(ch) ? AIR : ch === '#' ? WALL : FLOOR; l.fog[y][x] = l.tiles[y][x] === AIR ? 0 : 1;
+        if (ch === 'A' || ch === 'B') l.swaps.push([x, y]); else if ('abcdefgh'.includes(ch)) (l.grows[ch] ||= []).push([x, y]); else if (ch >= '1' && ch <= '9') (pairs[ch] ||= []).push([x, y]);
         else if (ch === 'S') { l.spawnX = e.x; l.spawnY = e.y; } else if (ch === 'L') l.entities.push({ ...e, type: 'beacon', n: lamp++, dead: false }); else if (ch === 'T') l.entities.push({ ...e, type: 'lever', dead: false }); else if (ch === 'X') l.entities.push({ ...e, type: 'hoard', id: r.id, name: r.prize, dead: false });
+        else if (ch === 'R' || ch === 'P' || ch === 'N') l.entities.push(thing(e.x, e.y, ch, {}));
         else if (ch === 't') l.entities.push({ ...e, type: 'mural', text: r.tablets[stone++ % r.tablets.length], dead: false }); else if (ch === 'C') l.entities.push({ ...e, type: 'chest', isSpecial: true, inventory: [goldPile(70 + depth * 55), ...getRandomLoot(depth + 1, 600 + depth * 110, 1, false, 1)], dead: false });
         else if (ch === 'M' || ch === 'E') { const m = l.makeEnemy(e.x, e.y, pick(r.foes), ch === 'E' ? pick(['frenzied', 'armored', 'vampiric']) : undefined); m.disguised = false; if (ch === 'M') m.hp = m.maxHp = Math.round(m.maxHp! * 0.8); l.entities.push(m); }
     }
-    for (const [k, [a, b]] of Object.entries(pairs)) for (const [p, q] of [[a, b], [b, a]]) l.entities.push({ ...at(...p), type: 'updraft', toX: (q[0] + 0.5) * TILE, toY: (q[1] + 0.5) * TILE, key: k, asleep: !!r.needs[k], dead: false });
+    dressLand(r, l); for (const [k, [a, b]] of Object.entries(pairs)) for (const [p, q] of [[a, b], [b, a]]) l.entities.push({ ...at(...p), type: 'updraft', toX: (q[0] + 0.5) * TILE, toY: (q[1] + 0.5) * TILE, key: k, asleep: !!r.needs[k], dead: false });
     l.rooms = [{ x: 1, y: 1, w: n - 2, h: n - 2, cx: n / 2, cy: n / 2 }]; return l;
 }
 export function openGate(g: Game, e: Entity) {
@@ -51,8 +55,8 @@ export function pullLever(g: Game, e: Entity) {
 export const lampsLeft = (g: Game) => g.level.entities.filter(e => e.type === 'beacon' && e.lit === undefined).length;
 export function takeHoard(g: Game, e: Entity) {
     const t = g.trial as Trial, r = ruinById(t.ruin!), n = lampsLeft(g); if (n) { audio.play('deny'); g.ui.toast('It will not let go in the dark', '', `${n} ${n === 1 ? 'lamp is' : 'lamps are'} still cold`); return; } if (g.foes.some(f => f.awake && Math.hypot(f.x - e.x, f.y - e.y) < 500)) { g.log('Not with company.'); audio.play('deny'); return; }
-    const first = !g.isSandbox && !profile.sky.ruins.includes(r.id); e.dead = true; t.done = true; audio.play('ult'); audio.play('victory'); g.fx.burst('pillar', e.x, e.y, '#fff1b0', 1.6); g.fx.burst('level', e.x, e.y, '#fff1b0', 1.4); g.fx.spray(e.x, e.y, '#ffe9a0', 60, 420);
-    if (first) { profile.sky.ruins.push(r.id); g.gainEmbers(20); saveProfile(); hear(g, 'ruins'); } else { g.gainEmbers(4); g.dropGold(e.x, e.y, 120 + g.currentDepth * 70); } g.drop(e.x, e.y, first ? legendaryDrop(g.currentDepth + 1) : getRandomLoot(g.currentDepth + 1, 600 + g.currentDepth * 110, 1, false, 1)[0], 60);
+    const far = landById(r.id), book = far ? profile.ship.lands : profile.sky.ruins, first = !g.isSandbox && !book.includes(r.id); e.dead = true; t.done = true; audio.play('ult'); audio.play('victory'); g.fx.burst('pillar', e.x, e.y, '#fff1b0', 1.6); g.fx.burst('level', e.x, e.y, '#fff1b0', 1.4); g.fx.spray(e.x, e.y, '#ffe9a0', 60, 420);
+    if (first) { book.push(r.id); g.gainEmbers(20); saveProfile(); if (far) landed(g, far); else hear(g, 'ruins'); } else { g.gainEmbers(4); g.dropGold(e.x, e.y, 120 + g.currentDepth * 70); } g.drop(e.x, e.y, first ? legendaryDrop(g.currentDepth + 1) : getRandomLoot(g.currentDepth + 1, 600 + g.currentDepth * 110, 1, false, 1)[0], 60);
     g.level.entities.push({ x: e.x, y: e.y + 10, type: 'rift-home', dead: false }); if (r.id === 'mill' && (first || g.isSandbox)) tame(g, 'whale'); g.ui.toast(first ? r.prize : r.name, 'big', first ? r.gives : 'Still lit. Somebody has been sweeping'); if (first) g.fx.after(1.7, () => g.ui.openChoice({ x: g.player.x, y: g.player.y, type: 'relic', dead: false }, r.prize.toUpperCase(), `${r.done} (${r.gives})`, [{ label: 'Keep it safe', run: () => 0 }]));
 }
 /** Somebody turns the lamp down and carries you home. */
