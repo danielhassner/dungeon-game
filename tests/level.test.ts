@@ -14,7 +14,7 @@ describe('level generation', () => {
             expect(of('stairs-down')).toHaveLength(1); expect(of('stairs-up')).toHaveLength(depth > 1 ? 1 : 0); expect(of('npc').length).toBeGreaterThan(0);
             for (const e of l.entities) {
                 expect(l.isWall(e.x, e.y), `${e.type} inside a wall`).toBe(false);
-                if (!e.hidden && ['stairs-down', 'npc', 'enemy', 'shrine', 'fountain'].includes(e.type)) expect(reachable(l, walk, e), `${e.type} cannot be reached`).toBe(true);
+                if (!e.hidden && !e.sky && ['stairs-down', 'npc', 'enemy', 'shrine', 'fountain'].includes(e.type)) expect(reachable(l, walk, e), `${e.type} cannot be reached`).toBe(true);
             }
             expect(of('enemy').length).toBeGreaterThan(4);
             expect(l.entities.filter(e => e.boss !== undefined).length).toBe(isBossDepth(depth) ? 1 : 0); expect(l.bossAlive).toBe(isBossDepth(depth));

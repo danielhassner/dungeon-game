@@ -17,6 +17,10 @@ import { people, sendHome } from '../engine/town';
 import { postcard } from '../render/realm';
 import { drawBoard } from './Board';
 import { $, button, el, esc } from './dom';
+import { LAST_LINES } from '../data/endings';
+import type { Standing } from '../engine/ending';
+import { drawChild } from '../render/steeds';
+import { weapon } from '../render/sprites';
 import type { UI } from './UI';
 
 /** The bigger windows: forks in the road, evolutions, the workbench, and what the town's buildings show you. */
@@ -50,10 +54,20 @@ export function masteryHtml(p: Player, kind: AbilityKind, id: string) {
 /** Buttons in the spellbook for abilities that are waiting for a decision. */
 export function ripeRow(ui: UI, g: Game, p: Player) { const list = ripe(p); if (!list.length) return null; const r = el('div', 'row ripe'); list.forEach(id => r.append(button(`✨ Evolve ${shown(p, kindOf(id), id).name}`, () => { g.evoLater.delete(id); openEvolution(ui, g, p, id); }, 'btn big'))); return r; }
 
+/** What to do with the one who was lost first. */
+export function openVerdict(ui: UI, g: Game, s: Standing, done: (id: string) => void) {
+    const hand = s.dawn ? 'dawn' : s.hand ? 'light' : 'nobody', pic = (paint: (c: CanvasRenderingContext2D) => void) => { const c = el('canvas'); c.width = 300; c.height = 210; const k = c.getContext('2d')!; k.translate(150, 186); paint(k); return c; }; audio.play('wish');
+    deal(ui, g, 'IT LOOKS AT YOUR HANDS', s.hand ? LAST_LINES.down : LAST_LINES.alone, '#c9cfff', [
+        { color: '#ffcf8a', cls: 'end-card', top: pic(c => { c.scale(3.4, 3.4); drawChild(c, 1, 0, false, s.hand); }), pick: () => done(hand), html: `<b>Hold out your hand</b><p>${s.dawn ? 'Everybody behind you is already holding out theirs.' : s.hand ? `${s.folk} people brought lamps. It might be enough.` : 'It is looking for somebody who is not there.'}</p>` },
+        { color: '#e0705a', cls: 'end-card', top: pic(c => { c.translate(-46, -52); c.rotate(-0.7); c.scale(3.2, 3.2); weapon(c, 'sword', '#dfe4ee'); }), pick: () => done('blade'), html: '<b>Finish it</b><p>Nobody would ever be lost down here again. That is what you would tell them.</p>' },
+        { color: '#a57aff', cls: 'end-card', top: pic(c => { c.fillStyle = '#5f5288'; c.strokeStyle = '#17101c'; c.lineWidth = 4; for (const [x, y, w, h] of [[-38, -138, 76, 92], [-44, -56, 88, 18], [-42, -38, 13, 40], [29, -38, 13, 40]]) { c.fillRect(x, y, w, h); c.strokeRect(x, y, w, h); } }), pick: () => done('keeper'), html: '<b>Sit down in the chair</b><p>It can go. Somebody has to stay and mind the walls.</p>' },
+    ], []);
+}
+
 // ── The workbench ──────────────────────────────────────────────────────────
 export function openWorkbench(ui: UI, g: Game, e: Entity, back?: () => void) { ui.begin(e, 'forge', 'The workbench'); drawBench(ui, g, e, back); }
 function drawBench(ui: UI, g: Game, e: Entity, back?: () => void) {
-    const b = $('int-body'), top = b.scrollTop; b.innerHTML = ''; const free = g.isSandbox, have = Object.values(PARTS).filter(p => g.parts[p.id]);
+    const b = $('int-body'), top = b.scrollTop; b.innerHTML = ''; const free = g.rich, have = Object.values(PARTS).filter(p => g.parts[p.id]);
     const pouch = el('div', 'pouch'); if (free) pouch.append(el('span', '', 'Sandbox: everything is free')); else if (!have.length) pouch.append(el('span', '', 'Your pouch is empty. Monsters leave parts behind, elites always do.')); have.forEach(p => { const s = el('span', '', `${p.icon} ${esc(p.name)} <b>${g.parts[p.id]}</b>`); s.style.setProperty('--c', p.color); s.title = p.from.length ? `From ${p.from.join(', ')}` : 'From guardians'; pouch.append(s); });
     const list = el('div', 'recipes'), sorted = [...RECIPES].sort((x, y) => rank(y) - rank(x)); function rank(r: typeof RECIPES[number]) { return known(r, profile.bestiary, free) ? affordable(r, g.parts) || free ? 2 : 1 : 0; }
     for (const r of sorted) {

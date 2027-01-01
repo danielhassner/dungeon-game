@@ -5,7 +5,7 @@ import { loadSettings, saveSettings } from '../engine/save';
 import { $, draggable, el } from './dom';
 
 const GROUPS: [string, [string, string][]][] = [
-    ['Movement', [['moveUp', 'Move up'], ['moveDown', 'Move down'], ['moveLeft', 'Move left'], ['moveRight', 'Move right'], ['dash', 'Dodge']]],
+    ['Movement', [['moveUp', 'Move up'], ['moveDown', 'Move down'], ['moveLeft', 'Move left'], ['moveRight', 'Move right'], ['dash', 'Dodge'], ['mount', 'Ride or glide']]],
     ['Actions', [['interact', 'Interact'], ['heal', 'Drink healing potion'], ['mana', 'Drink mana elixir'], ['swap', 'Switch character'], ['pause', 'Pause'], ['ultimate', 'Ultimate']]],
     ['Companions', [['hold', 'Hold or follow'], ['focus', 'Focus on a monster'], ['party', 'Fellowship']]],
     ['Windows', [['inventory', 'Inventory'], ['map', 'Map'], ['skills', 'Skills and spellbook'], ['chronicle', 'Chronicle'], ['photo', 'Photo mode']]],

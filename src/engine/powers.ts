@@ -33,7 +33,7 @@ export function scaleHit(g: Game, p: Player, e: Entity, dmg: number) {
     dmg *= 1 + p.stats.damage / 100;
     if (p.has('berserk')) dmg *= 1 + 0.6 * (1 - Math.max(0, p.hp / p.maxHp));
     if (p.has('titanblood')) dmg *= 1.15;
-    if (p.has('midas') && !g.isSandbox) dmg *= 1 + Math.min(0.3, g.gold / 15000);
+    if (p.has('midas') && !g.rich) dmg *= 1 + Math.min(0.3, g.gold / 15000);
     if (p.has('ambush') && e.hp! >= e.maxHp!) { dmg *= 2; g.fx.text(e.x, e.y, 'AMBUSH', '#d6a8ff', 14, 84); }
     if (p.avatarTimer > 0) dmg *= 1.4;
     if (!p.isHero) { dmg *= 1 + p.bond * 0.1; if (g.hero.has('warlord')) dmg *= 1.4; }

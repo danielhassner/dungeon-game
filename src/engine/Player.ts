@@ -8,6 +8,8 @@ import { MELEE_SKILL_TREE, SPELL_SKILL_TREE } from '../data/skills';
 import { SPELL_DB } from '../data/spells';
 import { ROLE_COMBAT } from '../data/companions';
 import type { Game } from './Game';
+import { dismount, farShore, hasPerk, soar, takeOff } from './glide';
+import { STEEDS } from '../data/steeds';
 import { audio } from './Audio';
 import { rules } from './rules';
 import { angleDiff, clamp, isoX } from './iso';
@@ -235,6 +237,7 @@ export class Player {
 
     speed(base = 400, game?: Game) {
         let s = base * (1 + this.stats.speed / 100) * (this.isHero ? CLASSES[this.classId]?.speed || 1 : 1) * rules.speed;
+        if (this.mounted) s *= STEEDS[this.mounted]?.speed || 1;
         if (this.hasteTimer > 0) s *= 1.45;
         if (this.etherealTimer > 0) s *= 1.25;
         if (this.slowTimer > 0) s *= 0.5;
@@ -244,7 +247,12 @@ export class Player {
     }
 
     /** Acts on what whoever is holding the controls asked for. */
+    /** In the air, and on whose back. `z` is how high, for drawing. */
+    air = 0; airMax = 0; z = 0; crossed = false; launch: { x: number; y: number } | null = null; drift: { x: number; y: number } | null = null; mounted: string | null = null;
     control(dt: number, game: Game, c: Controls) {
+        if (this.air > 0) { const a = c.dir ? Math.atan2(c.dir.y, c.dir.x) : 0; this.aim = c.dir ? a : this.aim; soar(game, this, dt, c.dir ? { x: Math.cos(a), y: Math.sin(a) } : null); return; }
+        if (this.mounted && (c.attack || c.ultimate || c.spells.some(Boolean) || c.melee.some(Boolean))) dismount(game, this);
+        if (this.mounted && c.dir && farShore(game, this, Math.atan2(c.dir.y, c.dir.x))) { takeOff(game); return; }
         const { level } = game, m = c.aim;
         this.aim = Math.atan2(m.y - this.y, m.x - this.x);
         this.face = isoX(m.x - this.x, m.y - this.y) >= 0 ? 1 : -1;
@@ -259,7 +267,7 @@ export class Player {
             if (level.weather === 'leaves') { this.invuln = Math.max(this.invuln, 0.42); for (const c of ['#ff9a4a', '#e2622f', '#ffd36a']) game.fx.spray(this.x, this.y, c, 7, 190, { grav: 40, glow: false }); }
         }
         const s = this.speed(400, game), tx = this.moving ? Math.cos(dir) * s : 0, ty = this.moving ? Math.sin(dir) * s : 0;
-        if (level.hazardAt(this.x, this.y) === HAZARD.ice && !this.has('hazardWalker')) { const k = 1 - Math.exp(-dt * 2.1); this.vx += (tx * 1.15 - this.vx) * k; this.vy += (ty * 1.15 - this.vy) * k; } else { this.vx = tx; this.vy = ty; }
+        if (level.hazardAt(this.x, this.y) === HAZARD.ice && !this.has('hazardWalker') && !hasPerk(this, 'sure')) { const k = 1 - Math.exp(-dt * 2.1); this.vx += (tx * 1.15 - this.vx) * k; this.vy += (ty * 1.15 - this.vy) * k; } else { this.vx = tx; this.vy = ty; }
         if (this.dashTimer > 0) {
             level.move(this, Math.cos(this.dashAngle) * 1250 * dt, Math.sin(this.dashAngle) * 1250 * dt);
             game.fx.burst('ghost', this.x, this.y, this.displayColor(), 0.22);
@@ -327,7 +335,7 @@ export class Player {
             if (!this.isHero) continue;
             game.skillPoints++;
             game.fx.burst('level', this.x, this.y, '#ffd75a', 1.1);
-            game.log(`Level ${this.level}! You gained a Skill Point!`); game.toast(`Level ${this.level}`, 'big'); audio.play('level');
+            game.log(`Level ${this.level}! You gained a Skill Point!`); if (!game.custom || game.run.time > 1) { game.toast(`Level ${this.level}`, 'big'); audio.play('level'); }
             if (this.level === 3 && !this.learnedSpells.has('fireball')) {
                 if (this.addItem({ ...ITEM_POOL['spellbook_fireball'] })) game.log('Level 3 achievement: A Fireball spellbook!');
                 else { this.learnSpell('fireball'); game.log('Level 3 achievement: you learned Fireball!'); }

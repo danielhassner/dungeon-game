@@ -21,10 +21,12 @@ export const BIOME_DB: Record<string, Biome> = {
     'garden': { name: 'Moonlit Garden', floor: '#44604f', wall: '#3d5560', enemyPool: ['Thornling', 'Dream Moth'], decor: 'garden', accent: '#ff9ae0', light: '#b8ffd9' },
     'astral': { name: 'Astral Sea', floor: '#3a3f7a', wall: '#34366b', enemyPool: ['Star Jelly', 'Astral Sentinel'], decor: 'astral', accent: '#9fc4ff', light: '#a6b4ff' },
     // The town in the sky. Last in the list, and never rolled for a dungeon floor.
-    'haven': { name: 'Lanternrest', floor: '#5f8a5a', wall: '#6a5a4a', enemyPool: ['Dream Moth'], decor: 'haven', accent: '#ffd98a', light: '#ffd9a0' }
+    'haven': { name: 'Lanternrest', floor: '#5f8a5a', wall: '#6a5a4a', enemyPool: ['Dream Moth'], decor: 'haven', accent: '#ffd98a', light: '#ffd9a0' },
+    // Behind the last door.
+    'first': { name: 'The First Dark', floor: '#3a3c52', wall: '#2c2e42', enemyPool: ['Wraith'], decor: 'first', accent: '#c9cfff', light: '#ffcf8a' }
 };
 /** The places a dungeon floor can be made of. */
-export const WILDS = Object.keys(BIOME_DB).filter(k => k !== 'haven');
+export const WILDS = Object.keys(BIOME_DB).filter(k => k !== 'haven' && k !== 'first');
 
 /** Ground you should not stand on. `none` is 0, so the numbers can be saved as one digit per tile. */
 export const HAZARD = { none: 0, lava: 1, ice: 2, poison: 3, rift: 4 } as const;
@@ -99,6 +101,13 @@ export const BOSSES: BossDef[] = [
     { name: 'The Other One', title: 'A Better Copy', look: 'knight', color: '#6a4d9a', hp: 9.5, dmg: 1.9, spd: 215, size: 1.7, minion: 'Shadow Guard', biome: 'prison', attacks: ['blink', 'charge', 'blink', 'spiral'], intro: '“I kept all the parts of you that worked.”' },
     { name: 'Old Rot', title: 'The Sitting Tree', look: 'treant', color: '#7a6a3a', hp: 12, dmg: 1.7, spd: 105, size: 2.5, minion: 'Thornling', biome: 'garden', attacks: ['slam', 'summon', 'rain', 'nova'], intro: 'It creaks. It might be a word. It might be “sorry”.' },
     { name: 'Captain Hale', title: 'Still at the Post', look: 'skeleton', color: '#cfe0ff', hp: 11, dmg: 1.9, spd: 170, size: 1.9, minion: 'Skeleton', biome: 'crypt', attacks: ['charge', 'slam', 'charge', 'summon'], intro: '“You are late, squire. We held anyway.”' },
+    // What is at the very bottom. See data/endings.ts.
+    { name: 'The First Lost', title: 'It Called and It Called', look: 'lost', color: '#aab4ff', hp: 15, dmg: 1.8, spd: 125, size: 2.5, minion: 'Wraith', biome: 'first', attacks: ['spiral', 'nova', 'gaze', 'rain', 'blink'], intro: '“You are not them. You are never them.”' },
+    // Duels. Nobody gets hurt. Much.
+    { name: 'Isolde Quickly', title: 'A Friendly Disagreement', look: 'rival:isolde', color: '#ff8ab0', hp: 6, dmg: 1.1, spd: 250, size: 1.15, minion: 'Skeleton', biome: 'golden', attacks: ['blink', 'charge', 'blink', 'spiral'], intro: '“Eyes up here. Pockets closed.”' },
+    { name: 'Sir Barnaby Thrum', title: 'A Friendly Disagreement', look: 'rival:barnaby', color: '#ffb35a', hp: 8, dmg: 1.3, spd: 170, size: 1.35, minion: 'Skeleton', biome: 'ruins', attacks: ['slam', 'charge', 'slam', 'rain'], intro: '“HAVE AT YOU! Gently! But HAVE AT YOU!”' },
+    { name: 'Madame Ferrow', title: 'A Friendly Disagreement', look: 'rival:ferrow', color: '#9fa0ff', hp: 6, dmg: 1.2, spd: 150, size: 1.15, minion: 'Animated Tome', biome: 'library', attacks: ['spiral', 'nova', 'blink', 'rain'], intro: '“Kindly hold still for the data.”' },
+    { name: 'Tick', title: 'A Friendly Disagreement', look: 'rival:tick', color: '#7de0a8', hp: 6, dmg: 1.2, spd: 210, size: 1.1, minion: 'Thornling', biome: 'garden', attacks: ['rain', 'blink', 'nova', 'charge'], intro: '“Sorry in advance! Sorry during! Sorry after!”' },
 ];
 /** Only met inside a rift, never on the stairs. Everything after it belongs to a companion's finale. */
 export const SECRET_BOSS = 5;

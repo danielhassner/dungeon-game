@@ -42,7 +42,7 @@ describe('seeds and floors', () => {
         const seen = new Set<number>();
         for (let n = 0; n < 150; n++) {
             const l = new Level(1 + n % 14), f = l.flood(Math.floor(l.spawnX / TILE), Math.floor(l.spawnY / TILE), undefined, false, true); l.hazard.forEach(h => seen.add(h));
-            for (const e of l.entities) if (!e.hidden && ['stairs-down', 'npc', 'shrine', 'fountain', 'well', 'rift', 'rune', 'mural', 'mirror', 'lens', 'crystal', 'face', 'folk'].includes(e.type)) expect(f[Math.floor(e.y / TILE) * l.width + Math.floor(e.x / TILE)], e.type).toBeGreaterThanOrEqual(0);
+            for (const e of l.entities) if (!e.hidden && !e.sky && ['stairs-down', 'npc', 'shrine', 'fountain', 'well', 'rift', 'rune', 'mural', 'mirror', 'lens', 'crystal', 'face', 'folk'].includes(e.type)) expect(f[Math.floor(e.y / TILE) * l.width + Math.floor(e.x / TILE)], e.type).toBeGreaterThanOrEqual(0);
             l.hazard.forEach((h, i) => { if (h) expect(l.tiles[Math.floor(i / l.width)][i % l.width]).toBe(0); });
         }
         for (const h of Object.values(HAZARD)) expect(seen.has(h), `hazard ${h}`).toBe(true);

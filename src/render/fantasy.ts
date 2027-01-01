@@ -13,13 +13,18 @@ const seeded = (s: number) => () => (s = (s * 16807) % 2147483647) / 2147483647;
 const skies = new Map<string, HTMLCanvasElement>();
 const SKY: Record<string, [string, string, string]> = {
     crypt: ['#0b0f26', '#3a3f8a', '#7a4d9e'], ruins: ['#08161c', '#1f6a62', '#8fae5a'], magma: ['#1a0709', '#8a2a1a', '#e0782a'], frozen: ['#07142a', '#2a6fae', '#a5e4ff'], void: ['#0b0418', '#4a1a8a', '#c04ae0'], golden: ['#171007', '#8a5a1a', '#ffcf6a'],
-    library: ['#0a0f20', '#3a4a9a', '#c08a5a'], sewers: ['#05130f', '#1a6a4a', '#8ae06a'], workshop: ['#140d0b', '#7a4022', '#e0a05a'], prison: ['#0a0b16', '#3a3f6a', '#7f6aae'], spectral: ['#061521', '#1f6a8f', '#9ff0ff'], garden: ['#0a1030', '#7a3a9e', '#ff9ae0'], astral: ['#060a24', '#3a4ad0', '#e08aff'], haven: ['#141236', '#7a4a9e', '#ffb07a'],
+    library: ['#0a0f20', '#3a4a9a', '#c08a5a'], sewers: ['#05130f', '#1a6a4a', '#8ae06a'], workshop: ['#140d0b', '#7a4022', '#e0a05a'], prison: ['#0a0b16', '#3a3f6a', '#7f6aae'], spectral: ['#061521', '#1f6a8f', '#9ff0ff'], garden: ['#0a1030', '#7a3a9e', '#ff9ae0'], astral: ['#060a24', '#3a4ad0', '#e08aff'], haven: ['#141236', '#7a4a9e', '#ffb07a'], first: ['#04050d', '#1c2150', '#4a4a8a'], dawn: ['#5a78c0', '#ffb07a', '#ffe9b0'],
 };
 /** A nebula, painted once for every biome. */
 export function nebula(biome: string) {
     let cv = skies.get(biome); if (cv) return cv;
     cv = document.createElement('canvas'); cv.width = 1024; cv.height = 640; const c = cv.getContext('2d')!, [base, mid, hot] = SKY[biome] || SKY.crypt, r = seeded(biome.length * 977 + biome.charCodeAt(1));
     const g = c.createLinearGradient(0, 0, 0, 640); g.addColorStop(0, base); g.addColorStop(1, shade(base, 0.55)); c.fillStyle = g; c.fillRect(0, 0, 1024, 640);
+    if (biome === 'dawn') {
+        // The first morning: a low sun and long clouds.
+        const d = c.createLinearGradient(0, 0, 0, 640); for (const [k, q] of [[0, '#4f6fc0'], [0.35, '#a99bd8'], [0.6, '#ffb694'], [0.8, '#ffe0a8'], [1, '#fff0cf']] as const) d.addColorStop(k, q); c.fillStyle = d; c.fillRect(0, 0, 1024, 640); drawGlow(c, 660, 420, 420, '#ffe9b0', 0.9); drawGlow(c, 660, 420, 120, '#ffffff', 1); ell(c, 660, 420, 44, 44, '#fffbe8');
+        for (let i = 0; i < 70; i++) { const y = 150 + r() * 430, x = r() * 1024; c.globalAlpha = 0.1 + r() * 0.16; ell(c, x, y, 60 + r() * 150, 5 + r() * 13, y > 380 ? '#fff4dc' : '#ffd0c0'); } c.globalAlpha = 1; skies.set(biome, cv); return cv;
+    }
     c.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 90; i++) { const k = i / 90, x = 1024 * k + (r() - 0.5) * 240, y = 320 + Math.sin(k * 5.2 + 1) * 130 + (r() - 0.5) * 210; drawGlow(c, x, y, 60 + r() * 150, i % 3 ? mid : hot, i % 3 ? 0.13 : 0.075); }
     for (let i = 0; i < 520; i++) { const b = r(); c.fillStyle = b > 0.93 ? hot : '#ffffff'; c.globalAlpha = 0.25 + b * 0.65; const s = b > 0.96 ? 2.2 : 1.1; c.fillRect(r() * 1024, r() * 640, s, s); }
@@ -53,7 +58,7 @@ export function drawSky(c: C, w: number, h: number, cx: number, cy: number, t: n
 }
 const isles = new Map<string, HTMLCanvasElement>();
 function island(biome: string, v: number) {
-    const key = biome + v; let cv = isles.get(key); if (cv) return cv; cv = document.createElement('canvas'); cv.width = 400; cv.height = 380; const c = cv.getContext('2d')!, b = BIOME_DB[biome], r = seeded(v * 313 + biome.length * 71); c.scale(2, 2);
+    const key = biome + v; let cv = isles.get(key); if (cv) return cv; cv = document.createElement('canvas'); cv.width = 400; cv.height = 380; const c = cv.getContext('2d')!, b = BIOME_DB[biome] || BIOME_DB.haven, r = seeded(v * 313 + biome.length * 71); c.scale(2, 2);
     const g = c.createLinearGradient(0, 60, 0, 170); g.addColorStop(0, shade(b.wall, 0.55)); g.addColorStop(1, shade(b.wall, 0.16)); c.beginPath(); c.moveTo(28, 70); for (let i = 0; i <= 9; i++) { const k = i / 9; c.lineTo(28 + k * 144, 70 + Math.sin(k * Math.PI) * (55 + r() * 42) * (i % 2 ? 1 : 0.7)); } c.fillStyle = g; c.fill();
     ell(c, 100, 70, 72, 17, shade(b.floor, 0.62)); ell(c, 100, 67, 70, 15, shade(b.floor, 0.85));
     if (v) { for (const [x, hh] of [[66, 34], [92, 48], [124, 26]]) { c.fillStyle = shade(b.wall, 0.75); c.fillRect(x, 66 - hh, 13, hh); c.fillStyle = alpha(b.light, 0.9); c.fillRect(x + 4, 66 - hh * 0.7, 4, 6); } poly(c, [88, 18, 98.5, 2, 109, 18], shade(b.accent, 0.6)); }

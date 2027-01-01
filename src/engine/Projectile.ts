@@ -29,7 +29,7 @@ export class Projectile {
 
         this.x += this.vx * dt; this.y += this.vy * dt;
         if (this.type === 'phoenix' && !this.hostile && Math.random() < dt * 22) game.fx.spray(this.x, this.y, Math.random() < 0.5 ? '#ffb13a' : '#ff5a1f', 3, 120, { vz: 60, grav: -20 });
-        if (!this.opt.ghost && game.level.isWall(this.x, this.y)) {
+        if (!this.opt.ghost && game.level.stops(this.x, this.y)) {
             if (!this.hostile && this.damage > 0) strikeWalls(game, this.x, this.y, 12);
             if (this.explosive) this.explode(game); else game.fx.spray(this.x - this.vx * dt, this.y - this.vy * dt, this.color, 5, 110);
             this.dead = true; return;

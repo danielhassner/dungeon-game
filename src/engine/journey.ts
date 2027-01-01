@@ -13,6 +13,9 @@ import { star, zap } from './powers';
 import { profile, saveProfile } from './profile';
 import { FINALES } from '../data/finales';
 import { rnd } from './rng';
+import { rivalById } from '../data/rivals';
+import { updateLast } from './ending';
+import { hasPerk } from './glide';
 
 /** The things that happen between fights: boons, rifts, wells, familiars, and the stories of your companions. */
 
@@ -33,7 +36,7 @@ export function takeBoon(g: Game, id: string) {
 }
 
 // ── Rift trials ────────────────────────────────────────────────────────────
-export interface Trial { wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; /** Whose last battle this is. */ hero?: Player; half?: boolean; }
+export interface Trial { wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; /** Whose last battle this is. */ hero?: Player; half?: boolean; /** A duel with a rival, or what is behind the last door. */ duel?: string; last?: boolean; phase?: number; lamps?: number; }
 const REALMS = ['astral', 'garden', 'void', 'frozen', 'magma', 'golden'];
 
 export function openRift(g: Game, e: Entity) {
@@ -52,6 +55,7 @@ export function openFinale(g: Game, c: Player) {
     audio.play('portal'); g.ui.toast(f.place, 'big', `${c.name}’s last page`); c.say = f.arrive; c.sayTimer = 4.2; return true;
 }
 export function updateTrial(g: Game, t: Trial, dt: number) {
+    if (t.last) { updateLast(g, t, dt); return; } if (t.duel) { if (!t.done && !t.wave && (t.rest -= dt) <= 0) { t.wave = 1; g.level.spawnSecretBoss(rivalById(t.duel)!.boss, 1.9); } return; }
     if (t.hero && !t.half && g.foes[0] && g.foes[0].hp! < g.foes[0].maxHp! * 0.5) { t.half = true; const f = FINALES[t.hero.role]; if (t.hero.downed) g.revive(t.hero); t.hero.say = f.half; t.hero.sayTimer = 4.2; t.hero.ult = 100; t.hero.powerTimer = 10; t.hero.hasteTimer = 10; g.fx.burst('ult', t.hero.x, t.hero.y, f.color, 1.2); audio.play('ult'); g.ui.toast(t.hero.name, 'ult', 'remembers who they are'); }
     if (t.done || g.foes.length) return;
     if ((t.rest -= dt) > 0) return;
@@ -90,7 +94,7 @@ export function leaveRift(g: Game) {
 // ── Wishing wells ──────────────────────────────────────────────────────────
 export const wishCost = (g: Game) => 25 + g.currentDepth * 20;
 export function makeWish(g: Game, e: Entity): string {
-    const p = g.player, cost = wishCost(g); if (!g.isSandbox) { if (g.gold < cost) { audio.play('deny'); return 'The well is patient. Your purse is empty.'; } g.gold -= cost; }
+    const p = g.player, cost = wishCost(g); if (!g.rich) { if (g.gold < cost) { audio.play('deny'); return 'The well is patient. Your purse is empty.'; } g.gold -= cost; }
     e.uses--; if (e.uses <= 0) e.used = true; g.count('wishes'); audio.play('wish'); g.fx.spray(e.x, e.y, '#ffd75a', 20, 220);
     const r = Math.random() - (p.has('fortune') ? 0.03 : 0);
     if (r < 0.05) { const it = legendaryDrop(g.currentDepth); g.drop(e.x, e.y, it, 60); return `The water glows. ${it.name} rises out of it.`; }
@@ -112,7 +116,7 @@ export function updateHazards(g: Game) {
     for (const c of g.roster) {
         if (c.downed) continue; const h = level.hazardAt(c.x, c.y);
         if (!h || h === HAZARD.ice) { c.safe = { x: c.x, y: c.y }; continue; }
-        if (c.hazardCd > 0 || c.dashTimer > 0 || c.has('hazardWalker') || c.invuln > 0) continue;
+        if (c.hazardCd > 0 || c.dashTimer > 0 || c.has('hazardWalker') || c.invuln > 0 || c.air > 0 || hasPerk(c, 'sure')) continue;
         // Companions keep their heads better than you do.
         const k = c === g.player || c === g.second ? 1 : 0.35; c.hazardCd = 0.5;
         if (h === HAZARD.lava) { g.damageFriend(c, null, c.maxHp * 0.05 * k, { dot: true, color: '#ff9a3a' }); c.burnTimer = 1.6; c.burnDamage = Math.max(3, g.currentDepth * 1.4) * k; audio.play('fire', 0.4); }

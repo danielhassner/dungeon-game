@@ -14,7 +14,7 @@ export function salvage(g: Game, e: Entity) {
     let n = 0; for (let k = (e.elite ? 1 : 0.24) * rules.parts; k > 0; k--) if (Math.random() < k) n++; if (n) give(partOf(e.enemyType!), n);
 }
 export function craft(g: Game, r: Recipe): boolean {
-    const p = g.player; if (!g.isSandbox && !affordable(r, g.parts)) { audio.play('deny'); return false; }
+    const p = g.player; if (!g.rich && !affordable(r, g.parts)) { audio.play('deny'); return false; }
     if (r.special === 'legend') {
         const w = p.equipment.weapon; if (!w || w.legend) { g.ui.toast(w ? 'That weapon already has a story' : 'Hold a weapon first'); audio.play('deny'); return false; }
         const made = makeLegendary(w, g.currentDepth); made.temper = w.temper; p.equipment.weapon = made; p.recalc(); g.foundLegend(made); g.ui.toast(made.name, 'big', 'Your weapon remembers who it is');
@@ -23,7 +23,7 @@ export function craft(g: Game, r: Recipe): boolean {
         if (p.inventory.filter(i => !i).length < items.length) { g.ui.toast('Your pack is full'); audio.play('deny'); return false; }
         items.forEach(i => p.addItem(i)); g.ui.toast(`${r.icon} ${r.name}`, '', r.pattern ? 'Made to fit' : items.length > 1 ? `${items.length} of them` : 'Fresh from the bench');
     }
-    if (!g.isSandbox) for (const k in r.needs) g.parts[k] -= r.needs[k];
+    if (!g.rich) for (const k in r.needs) g.parts[k] -= r.needs[k];
     audio.play('equip'); audio.play('level', 0.5); g.count('crafts'); return true;
 }
 

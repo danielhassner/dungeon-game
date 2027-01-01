@@ -1,5 +1,6 @@
 import type { Game } from '../engine/Game';
 import type { Profile } from '../engine/profile';
+import { taleDone } from './requests';
 import { ENEMY_DB } from './world';
 
 export interface Achievement { id: string; name: string; icon: string; desc: string; embers: number; done: (p: Profile, g: Game) => boolean; }
@@ -45,4 +46,16 @@ export const ACHIEVEMENTS: Achievement[] = [
     A('town2', '🏘️', 'It Takes a Village', 'Fourteen people live in Lanternrest.', 30, p => p.folk.length >= 14),
     A('finale', '🎭', 'The Last Page', 'Win a companion’s final battle.', 20, p => p.stats.finales >= 1),
     A('finales', '📚', 'Every Story Told', 'Win the final battle of all five companions.', 50, p => p.heroes.length >= 5),
+    A('glide', '🪁', 'Mind the Gap', 'Glide to an island in the sky.', 5, p => p.stats.glides >= 1),
+    A('glides', '🌬️', 'The Wind Knows Your Name', 'Glide 25 times.', 12, p => p.stats.glides >= 25),
+    A('mount', '🦊', 'Four Legs Better', 'Make friends with something you can ride.', 10, p => p.mounts.length >= 1),
+    A('mounts', '🐝', 'The Whole Stable', 'Ride all five wild creatures.', 40, p => p.mounts.length >= 5),
+    A('tale', '📜', 'Small Favours', 'Do something for somebody in Lanternrest.', 5, p => p.stats.tales >= 1),
+    A('tales', '🎁', 'Good Neighbour', 'Finish five people’s stories.', 30, p => p.folk.filter(taleDone).length >= 5),
+    A('race', '🏁', 'Second Is Just First Loser', 'Win a race against a rival.', 8, p => p.stats.races >= 1),
+    A('duel', '⚔️', 'Gentle Disagreement', 'Win a duel against a rival.', 8, p => p.stats.duels >= 1),
+    A('friend', '🫱', 'Better Than Rivals', 'Turn a rival into a friend.', 20, p => Object.values(p.rivals).some(r => r.friend)),
+    A('ending', '🚪', 'One More Door', 'See what is under the last floor.', 20, p => p.endings.length >= 1),
+    A('dawn', '🌅', 'Everybody, All at Once', 'See the morning.', 60, p => p.endings.includes('dawn')),
+    A('songs', '🎼', 'A Good Ear', 'Hear 15 different songs.', 10, p => p.songs.length >= 15),
 ];

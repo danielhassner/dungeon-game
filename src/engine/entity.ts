@@ -4,7 +4,8 @@ import type { Item } from '../data/types';
 export interface Entity {
     x: number; y: number;
     type: 'enemy' | 'enchanted_ally' | 'mirror_image' | 'recruitable_npc' | 'npc' | 'chest' | 'item_drop' | 'stairs-up' | 'stairs-down' | 'barrel' | 'shrine' | 'fountain' | 'spikes' | 'well' | 'rift' | 'rift-home' | 'relic'
-        | 'rune' | 'mural' | 'lens' | 'mirror' | 'crystal' | 'face' | 'waystone' | 'building' | 'house' | 'folk' | 'statue' | 'lantern';
+        | 'rune' | 'mural' | 'lens' | 'mirror' | 'crystal' | 'face' | 'waystone' | 'building' | 'house' | 'folk' | 'statue' | 'lantern'
+        | 'updraft' | 'wild' | 'champion' | 'keepsake' | 'last-door' | 'lamp' | 'deco' | 'prize' | 'sign';
     dead: boolean;
     hp?: number; maxHp?: number;
     enemyType?: string; baseColor?: string; elite?: string; boss?: number; size?: number;

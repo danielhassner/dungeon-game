@@ -19,7 +19,7 @@ function chase(e: any, t: { x: number; y: number }, spd: number, dt: number, gam
     const direct = game.level.lineOfSight(e.x, e.y, t.x, t.y);
     let a = to(e, t);
     // Nobody walks into a pool on purpose if there is a way around it.
-    const wet = direct && [40, 80].some(d => game.level.harmful(Math.floor((e.x + Math.cos(a) * d) / TILE), Math.floor((e.y + Math.sin(a) * d) / TILE)));
+    const wet = direct && [40, 80].some(d => { const x = e.x + Math.cos(a) * d, y = e.y + Math.sin(a) * d; return game.level.harmful(Math.floor(x / TILE), Math.floor(y / TILE)) || game.level.isAir(x, y); });
     if ((!direct || wet) && viaPlayer) { const f = game.level.flowDir(e.x, e.y); if (f !== null) a = f; }
     step(e, a, spd, dt, game);
 }
@@ -54,6 +54,7 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
     if (!target) return;
     td = gap(e, target);
 
+    if (e.yielded) return;
     if (e.disguised) { if (td < 105) game.wakeMimic(e); return; }
     if (!e.awake) {
         if (td < (e.boss !== undefined ? 460 : 470) && level.lineOfSight(e.x, e.y, target.x, target.y)) game.wake(e);
@@ -302,7 +303,7 @@ export function updateCompanion(p: Player, dt: number, game: Game, index: number
     if (p.downed) return;
     const c = ROLE_COMBAT[p.role] || { style: 'melee', reach: 95, rate: 0.7, speed: 330 };
     const w = weaponClass(p.equipment.weapon), ranged = c.style !== 'melee' || w.kind === 'bow' || w.kind === 'staff';
-    const reach = ranged ? Math.max(c.reach, 360) : Math.max(60, w.range * 0.8), spd = p.speed(c.speed, game);
+    const reach = ranged ? Math.max(c.reach, 360) : Math.max(60, w.range * 0.8), spd = p.speed(c.speed, game) * (game.player.mounted ? 1.6 : 1);
     // Drink a potion before things get desperate.
     if (p.hp < p.maxHp * 0.3) { const i = p.inventory.findIndex(it => it?.id === 'health_potion'); if (i >= 0) { p.useItem(i, game); game.log(`${p.name} drinks a potion.`); } }
 
@@ -327,4 +328,18 @@ export function updateCompanion(p: Player, dt: number, game: Game, index: number
         game.shoot(p.x, p.y, a, s.id, p, s.damage * 0.7 + p.level * 5, s.color, s.projectileShape, s.effect, { spell: true, speed: 600 });
     } else if (c.style === 'caster' && w.kind !== 'staff') game.shoot(p.x, p.y, a, 'staff_bolt', p, p.weaponDamage, '#7fd0ff', 'orb', undefined, { speed: 700 });
     else p.attack(a, game);
+}
+
+/** Rivals, friends and everyone who turns up at the last door. They fight until they have to sit down. */
+export function updateChampion(e: Entity, dt: number, game: Game) {
+    e.moving = false; for (const k of ['attackCd', 'swing', 'sayTimer', 'flash']) if (e[k] > 0) e[k] -= dt;
+    if (e.down) { if (e.rises && (e.rest = (e.rest ?? 9) - dt) <= 0) { e.down = false; e.rest = undefined; e.hp = e.maxHp! * 0.7; game.fx.burst('heal_burst', e.x, e.y, '#ffe9a0', 0.8); } return; }
+    const p = game.player, near = gap(e, p); e.fighting = !e.calm && (!!e.ally || near < 760); if (!e.fighting) { e.face = (p.x - p.y) - (e.x - e.y) > 0 ? 1 : -1; return; }
+    const foe = nearestFoe(e, e.ally ? 620 : 420, game);
+    if (!foe) { if (e.ally) { if (near > 120) chase(e, p, near > 300 ? 400 : 290, dt, game, true); } else e.face = (p.x - p.y) - (e.x - e.y) > 0 ? 1 : -1; if (e.hp! < e.maxHp!) e.hp = Math.min(e.maxHp!, e.hp! + e.maxHp! * 0.03 * dt); return; }
+    const d = gap(e, foe) - game.radius(foe) * 0.6, a = to(e, foe), far = e.style === 'ranged', reach = far ? 400 : 82, dmg = floorDmg(game.level.depth) * 3; e.face = isoX(Math.cos(a), Math.sin(a)) >= 0 ? 1 : -1;
+    const zone = game.fx.telegraphs.find(w => w.angle === undefined && w.life < 0.7 && Math.hypot(w.x - e.x, w.y - e.y) < w.r + 14); if (zone) { step(e, to(zone, e), 330, dt, game); return; }
+    if (d > reach) chase(e, foe, 290, dt, game, false); else if (far && d < 160) step(e, a + Math.PI, 240, dt, game);
+    if (d > reach || e.attackCd > 0) return; e.attackCd = far ? 1 : 0.75; e.swing = 0.22; e.aim = a;
+    if (far) { audio.play('bow', 0.4); game.shoot(e.x, e.y, a, 'ally_bolt', e, dmg * 1.1, e.color, 'orb', undefined, { speed: 760 }); } else { audio.play('swing', 0.5); game.damageEnemy(foe, dmg, { by: e, color: e.color, knock: 18 }); }
 }

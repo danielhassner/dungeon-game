@@ -27,7 +27,7 @@
           <button id="start-btn" class="menu-btn">START ADVENTURE</button>
           <button id="daily-btn" class="menu-btn">DAILY DUNGEON<small id="daily-info"></small></button>
           <div class="menu-pair three"><button id="sanctum-btn" class="menu-btn">SANCTUM</button><button id="chronicle-btn" class="menu-btn">CHRONICLE</button><button id="board-btn" class="menu-btn">SCORES</button></div>
-          <button id="sandbox-btn" class="menu-btn">SANDBOX MODE</button>
+          <div class="menu-pair"><button id="editor-btn" class="menu-btn">DRAW A FLOOR</button><button id="sandbox-btn" class="menu-btn">SANDBOX</button></div>
           <button id="controls-btn" class="menu-btn">CONTROLS &amp; SETTINGS</button>
           <button id="quit-btn" class="menu-btn quiet" hidden>ABANDON QUEST</button>
         </nav>
@@ -85,6 +85,7 @@
         <canvas id="mini-map-canvas" width="380" height="300"></canvas>
         <div id="stat-depth"></div><div id="omens"></div>
         <div id="quest-tracker"><b id="qt-name"></b><div class="bar quest"><i id="qt-bar"></i><span id="qt-text"></span></div></div>
+        <div id="race" hidden></div>
       </aside>
 
       <div id="message-log"></div>
@@ -178,6 +179,19 @@
       </div>
     </div>
 
+    <!-- The end of the story -->
+    <div id="epilogue" hidden><canvas id="epilogue-canvas"></canvas><div id="epilogue-text" aria-live="polite"></div><div id="epilogue-actions"></div></div>
+
+    <!-- Floor editor -->
+    <div id="editor" hidden>
+      <header id="ed-bar"><button id="ed-back" class="btn">← Back</button><b>The Drawing Table</b><span id="ed-say" role="status"></span><button id="ed-undo" class="btn" title="Undo" aria-label="Undo">↶</button><button id="ed-redo" class="btn" title="Redo" aria-label="Redo">↷</button><button id="ed-share-btn" class="btn">Shelf &amp; share</button><button id="ed-play" class="btn big">▶ Play it</button></header>
+      <aside id="ed-side" class="parchment"><div class="tabs" id="ed-tabs"><button data-tab="ground">Ground</button><button data-tab="things">Things</button><button data-tab="monsters">Monsters</button></div><div id="ed-tools"></div></aside>
+      <canvas id="ed-canvas"></canvas>
+      <aside id="ed-setup" class="parchment"></aside>
+      <div id="ed-sign" class="parchment" hidden><label>What does the sign say?<input id="ed-sign-text" type="text" autocomplete="off" /></label><button id="ed-sign-ok" class="btn big">Write it</button></div>
+      <div id="ed-share" class="window parchment" hidden><header class="drag-handle still"><h3>Shelf &amp; share</h3><button class="close-btn" id="ed-share-close" aria-label="Close">✕</button></header><div id="ed-share-body"></div></div>
+    </div>
+
     <!-- Controls (home and in game) -->
     <div id="controls-panel" class="window parchment" hidden>
       <header class="drag-handle"><h3>Controls &amp; Settings</h3><button class="close-btn" id="close-controls" aria-label="Close">✕</button></header>
@@ -191,7 +205,7 @@
 
     <div id="chronicle-panel" class="window parchment" hidden>
       <header class="drag-handle"><h3>The Chronicle</h3><button class="close-btn" id="close-chronicle" aria-label="Close">✕</button></header>
-      <div class="tabs" id="chronicle-tabs"><button data-tab="bestiary">Bestiary</button><button data-tab="deeds">Achievements</button><button data-tab="sets">Sets</button><button data-tab="legends">Legends</button></div>
+      <div class="tabs" id="chronicle-tabs"><button data-tab="bestiary">Bestiary</button><button data-tab="deeds">Achievements</button><button data-tab="sets">Sets</button><button data-tab="legends">Legends</button><button data-tab="rivals">Rivals</button><button data-tab="endings">Endings</button><button data-tab="music">Music</button></div>
       <div id="chronicle-body"></div>
     </div>
     <div id="board-panel" class="window parchment" hidden>

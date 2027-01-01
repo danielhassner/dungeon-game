@@ -2,7 +2,7 @@ export const DEFAULT_BINDS: Record<string, string> = {
     moveUp: 'KeyW', moveDown: 'KeyS', moveLeft: 'KeyA', moveRight: 'KeyD',
     dash: 'ShiftLeft', interact: 'KeyE', heal: 'KeyH', mana: 'KeyG',
     inventory: 'Tab', map: 'KeyM', skills: 'KeyK', pause: 'Space', swap: 'KeyC',
-    ultimate: 'KeyT', hold: 'KeyZ', focus: 'KeyX', party: 'KeyB', chronicle: 'KeyN', photo: 'KeyP',
+    ultimate: 'KeyT', hold: 'KeyZ', focus: 'KeyX', party: 'KeyB', chronicle: 'KeyN', photo: 'KeyP', mount: 'KeyY',
     melee1: 'KeyQ', melee2: 'KeyF', melee3: 'KeyR', melee4: 'KeyV',
     spell1: 'Digit1', spell2: 'Digit2', spell3: 'Digit3', spell4: 'Digit4', spell5: 'Digit5', spell6: 'Digit6', spell7: 'Digit7', spell8: 'Digit8',
 };

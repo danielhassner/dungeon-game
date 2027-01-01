@@ -1,4 +1,4 @@
-import { BUILDINGS, HOUSES, nextBuilding, SWORN_LINES, TOWN_LINES, type Building } from '../data/town';
+import { BUILDINGS, FOLK_NAMES, FOLK_TRADES, HOUSES, nextBuilding, SWORN_LINES, TOWN_LINES, type Building } from '../data/town';
 import { COMPANION_TEMPLATES } from '../data/companions';
 import { ITEM_POOL } from '../data/items';
 import { audio } from './Audio';
@@ -7,17 +7,25 @@ import type { Game } from './Game';
 import { pick, TILE, tileHash } from './iso';
 import { AIR, BLOCKED, FLOOR, Level } from './Level';
 import { openRift } from './journey';
+import { ISLETS } from '../data/steeds';
+import { rivalById, type Rival } from '../data/rivals';
+import { TALES, taleDone } from '../data/requests';
+import { active, talk, waiting } from './errands';
+import { friends } from './rivals';
+import { mounts } from './glide';
 import { profile, saveProfile, type Folk } from './profile';
 import { seeded } from './rng';
 
 /** Lanternrest: the town that everyone you save builds together. It is rebuilt from the list of who lives there. */
-const SIZE = 34, C = 16.5;
+const SIZE = 54, C = 26.5;
 const at = (x: number, y: number) => ({ x: x * TILE, y: y * TILE });
 export const built = (n: number) => BUILDINGS.filter(b => b.at <= n);
 
-export function buildTown(depth: number, folk: Folk[], heroes: string[]): Level {
+/** Everything about a town that is not simply how many people live there. */
+export interface Extra { friends?: Rival[]; mounts?: string[]; dawn?: boolean; /** People with something to say, who should not be indoors. */ want?: number[]; }
+export function buildTown(depth: number, folk: Folk[], heroes: string[], extra: Extra = {}): Level {
     const l = new Level(depth, {}, true, SIZE), n = folk.length, here = built(n), houses = HOUSES.slice(0, Math.min(HOUSES.length, Math.ceil(n / 2))), W = l.width;
-    l.town = true; l.weather = 'petals';
+    l.town = true; l.weather = 'petals'; l.dawn = !!extra.dawn;
     // The island grows a little with every pair of feet on it.
     const R = 9.6 + Math.min(3.6, n * 0.24), paved = new Set<number>(), pave = (x: number, y: number) => paved.add(y * W + x);
     for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
@@ -27,20 +35,32 @@ export function buildTown(depth: number, folk: Folk[], heroes: string[]): Level 
     const solid = (x: number, y: number, w: number, h: number, pad: number) => { for (let yy = y - pad; yy < y + h + pad; yy++) for (let xx = x - pad; xx < x + w + pad; xx++) if (l.tiles[yy]?.[xx] === AIR) l.tiles[yy][xx] = FLOOR; };
     for (const b of here) solid(b.x, b.y, b.w, b.h, 1); for (const [x, y] of houses) solid(x, y, 2, 2, 1);
     // Paths from the plaza to every door.
-    for (let y = 12; y <= 20; y++) for (let x = 12; x <= 20; x++) if (Math.hypot(x + 0.5 - C, y + 0.5 - C) < 3.5) pave(x, y);
-    const lane = (tx: number, ty: number) => { let x = 16, y = 18; while (x !== tx) { pave(x, y); x += Math.sign(tx - x); } while (y !== ty) { pave(x, y); y += Math.sign(ty - y); } pave(x, y); };
-    for (const b of here) if (b.id !== 'hearth') lane(b.x + Math.floor(b.w / 2), b.y + b.h); for (const [x, y] of houses) lane(x + 1, y + 2); lane(16, 23);
+    for (let y = 22; y <= 30; y++) for (let x = 22; x <= 30; x++) if (Math.hypot(x + 0.5 - C, y + 0.5 - C) < 3.5) pave(x, y);
+    const lane = (tx: number, ty: number) => { let x = 26, y = 28; while (x !== tx) { pave(x, y); x += Math.sign(tx - x); } while (y !== ty) { pave(x, y); y += Math.sign(ty - y); } pave(x, y); };
+    for (const b of here) if (b.id !== 'hearth') lane(b.x + Math.floor(b.w / 2), b.y + b.h); for (const [x, y] of houses) lane(x + 1, y + 2); lane(26, 33);
     for (const b of here) { for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) l.tiles[y][x] = BLOCKED; l.entities.push({ ...at(b.x + b.w / 2, b.y + b.h + 0.4), type: 'building', id: b.id, name: b.name, tx: b.x, ty: b.y, w: b.w, h: b.h, dead: false }); }
     houses.forEach(([x, y], i) => { for (let yy = y; yy < y + 2; yy++) for (let xx = x; xx < x + 2; xx++) l.tiles[yy][xx] = BLOCKED; l.entities.push({ ...at(x + 1, y + 2.4), type: 'house', tx: x, ty: y, w: 2, h: 2, look: i, dead: false }); });
     paved.forEach(i => { const x = i % W, y = Math.floor(i / W); if (l.tiles[y][x] === FLOOR) l.biomeMap[y][x] = 'ruins'; });
-    l.spawnX = 16.5 * TILE; l.spawnY = 22 * TILE; l.rooms = [{ x: 12, y: 12, w: 9, h: 9, cx: 16, cy: 16 }];
-    l.entities.push({ ...at(16.5, 23.4), type: 'waystone', dead: false });
+    l.spawnX = 26.5 * TILE; l.spawnY = 32 * TILE; l.rooms = [{ x: 22, y: 22, w: 9, h: 9, cx: 26, cy: 26 }]; const home = l.flood(26, 32);
+    l.entities.push({ ...at(26.5, 33.4), type: 'waystone', dead: false });
     // Lantern posts around the plaza, strung together.
     const posts = Array.from({ length: 8 }, (_, i) => at(C + Math.cos(i / 8 * 6.283 + 0.39) * 4.4, C + Math.sin(i / 8 * 6.283 + 0.39) * 4.4)); posts.forEach((p, i) => l.entities.push({ ...p, type: 'lantern', next: posts[(i + 1) % 8], seed: i, dead: false }));
     heroes.forEach((role, i) => { const a = -2.3 + i * 0.42, t = COMPANION_TEMPLATES.find(c => c.role === role); l.entities.push({ ...at(C + Math.cos(a) * 6.2, C + Math.sin(a) * 6.2), type: 'statue', role, color: t?.color || '#ffd75a', dead: false }); });
-    // Not everyone is out at once: at most sixteen, or it stops being restful.
-    const out = folk.length > 16 ? folk.slice(-16) : folk; out.forEach((f, i) => { const a = i * 2.4, r = 2.6 + (i % 5) * 1.1, s = l.freeSpot((C + Math.cos(a) * r) * TILE, (C + Math.sin(a) * r) * TILE); l.entities.push({ x: s.x, y: s.y, type: 'folk', name: f.name, role: f.role, trade: f.trade, color: f.color, seed: i, wait: i * 0.7, dead: false }); });
-    if (here.some(b => b.id === 'stall')) { l.spawnMerchant(12, 13); const m = l.entities[l.entities.length - 1]; m.name = 'Mother Lantern'; m.inventory!.push({ ...ITEM_POOL.vault_key }); }
+    // Little islands all around, close enough to glide to.
+    for (const q of ISLETS) {
+        const r = q.r, D = Math.max(R, 11.5) + r + 3.7, ix = C + Math.cos(q.a) * D, iy = C + Math.sin(q.a) * D, look = ({ orchard: 'garden', chimes: 'astral', wreck: 'ruins', pond: 'frozen', meadow: 'haven' } as Record<string, string>)[q.id];
+        for (let y = Math.floor(iy - r - 1); y <= iy + r + 1; y++) for (let x = Math.floor(ix - r - 1); x <= ix + r + 1; x++) { const dx = x + 0.5 - ix, dy = y + 0.5 - iy; if (l.tiles[y]?.[x] === AIR && Math.hypot(dx, dy) < r + Math.sin(Math.atan2(dy, dx) * 3 + q.a) * 0.3) { l.tiles[y][x] = FLOOR; l.biomeMap[y][x] = look; } }
+        // Updrafts where the two shores are closest.
+        let best = 1e9, sx = 0, sy = 0; home.forEach((d, i) => { if (d < 0) return; const x = i % W, y = Math.floor(i / W); if (l.tiles[y][x] !== FLOOR || paved.has(i)) return; const k = Math.hypot(x + 0.5 - ix, y + 0.5 - iy); if (k < best) { best = k; sx = x + 0.5; sy = y + 0.5; } });
+        const a = Math.atan2(sy - iy, sx - ix), nx = ix + Math.cos(a) * (r - 1), ny = iy + Math.sin(a) * (r - 1); l.entities.push({ ...at(sx, sy), type: 'updraft', toX: ix * TILE, toY: iy * TILE, name: q.name, dead: false }, { ...at(nx, ny), type: 'updraft', toX: sx * TILE, toY: sy * TILE, sky: true, name: 'Lanternrest', dead: false }, { ...at(ix, iy), type: 'prize', id: q.id, name: q.name, sky: true, dead: false });
+        if (q.id === 'meadow') (extra.mounts || []).forEach((m, i) => { const b = a + 1.3 + i * 0.95; l.entities.push({ ...at(ix + Math.cos(b) * (r - 1), iy + Math.sin(b) * (r - 1)), type: 'wild', id: m, tame: true, sky: true, seed: i, dead: false }); });
+    }
+    // Every finished story leaves something standing.
+    const full = new Set<number>(); for (const t of new Set(folk.filter(taleDone).map(f => f.trade))) { const k = Object.keys(TALES).indexOf(t); let done = false; for (let r = 6.6; r < 13 && !done; r += 0.7) for (let j = 0; j < 9 && !done; j++) { const a = k / 15 * 6.283 + 0.2 + (j % 2 ? 1 : -1) * j * 0.05, x = Math.floor(C + Math.cos(a) * r), y = Math.floor(C + Math.sin(a) * r), i = y * W + x; let ok = home[i] >= 0; for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) { const n = i + yy * W + xx; if (l.tiles[y + yy][x + xx] !== FLOOR || full.has(n) || (!xx || !yy) && paved.has(n)) ok = false; } if (!ok || l.entities.some(e => Math.hypot(e.x - (x + 0.5) * TILE, e.y - (y + 0.5) * TILE) < 70)) continue; full.add(i); done = true; l.entities.push({ ...at(x + 0.5, y + 0.5), type: 'deco', id: t, name: TALES[t].sight, dead: false }); } }
+    (extra.friends || []).forEach((q, i) => { const a = 0.9 + i * 1.3, s = l.freeSpot((C + Math.cos(a) * 5) * TILE, (C + Math.sin(a) * 5) * TILE); l.entities.push({ x: s.x, y: s.y, type: 'folk', name: q.name, rival: q.id, trade: 'friend', color: q.color, seed: 40 + i, who: -1, wait: 1 + i, dead: false }); });
+    // Not everyone is out at once: at most sixteen, or it stops being restful. Whoever needs you comes first.
+    const want = new Set(extra.want || []), order = folk.map((_, i) => i).sort((a, b) => Number(want.has(b) || folk[b].trade === 'first one lost') - Number(want.has(a) || folk[a].trade === 'first one lost') || b - a).slice(0, 16); order.forEach((who, i) => { const f = folk[who]; const a = i * 2.4, r = 2.6 + (i % 5) * 1.1, s = l.freeSpot((C + Math.cos(a) * r) * TILE, (C + Math.sin(a) * r) * TILE); l.entities.push({ x: s.x, y: s.y, type: 'folk', name: f.name, role: f.role, trade: f.trade, color: f.color, child: f.trade === 'first one lost' || undefined, who, seed: who, wait: i * 0.7, dead: false }); });
+    if (here.some(b => b.id === 'stall')) { l.spawnMerchant(22, 23); const m = l.entities[l.entities.length - 1]; m.name = 'Mother Lantern'; m.inventory!.push({ ...ITEM_POOL.vault_key }); }
     for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) if (l.tiles[y][x] !== AIR) { l.fog[y][x] = 2; l.vis[y * W + x] = 1; }
     return l;
 }
@@ -49,12 +69,14 @@ export function buildTown(depth: number, folk: Folk[], heroes: string[]): Level 
 export const hasWaystone = (d: number) => d % 3 === 1;
 /** Puts the standing stone near the stairs you came down, on floors that have one. */
 export function placeWaystone(l: Level) { if (l.town || !hasWaystone(l.depth) || l.entities.some(e => e.type === 'waystone')) return; const s = l.freeSpot(l.spawnX - 95, l.spawnY + 95); l.entities.push({ x: s.x, y: s.y, type: 'waystone', dead: false }); }
-export const people = (g: Game) => g.isSandbox ? sandboxFolk() : profile.folk;
-const sandboxFolk = (): Folk[] => Array.from({ length: 16 }, (_, i) => ({ name: ['Anwen', 'Hobb', 'Pip', 'Odette'][i % 4], trade: 'dreamer', color: ['#c98a5a', '#7a9ac0', '#b06a8a', '#8ab07a', '#c0a85a', '#8a7ac0'][i % 6], role: i < 5 ? COMPANION_TEMPLATES[i].role : undefined }));
+/** Nobody in Lanternrest is the only anything twice, if the dungeon can help it: lost people bring a trade you do not have yet. */
+export function newFaces(g: Game, l: Level) { const have = new Set(people(g).map(f => f.trade)); for (const e of l.entities) if (e.type === 'folk' && e.lost && have.has(e.trade)) { const free = FOLK_TRADES.filter(t => !have.has(t)); if (free.length) { e.trade = pick(free); have.add(e.trade); } } }
+export const people = (g: Game) => g.isSandbox ? g.lentFolk ||= sandboxFolk() : profile.folk;
+const sandboxFolk = (): Folk[] => Array.from({ length: 16 }, (_, i) => ({ story: i > 7 ? 3 : 0, name: FOLK_NAMES[i % FOLK_NAMES.length], trade: FOLK_TRADES[i] || 'dreamer', color: ['#c98a5a', '#7a9ac0', '#b06a8a', '#8ab07a', '#c0a85a', '#8a7ac0'][i % 6], role: i < 5 ? COMPANION_TEMPLATES[i].role : undefined }));
 export function visitTown(g: Game, quiet = false) {
-    if (g.town || g.trial || g.daily) return; const folk = people(g), key = `${g.currentDepth}:${folk.length}:${profile.heroes.length}`;
+    if (g.town || g.trial || g.daily || g.custom) return; const folk = people(g), asks = [...active(g), ...waiting(g)].map(f => folk.indexOf(f)), pals = friends(g), beasts = mounts(g), done = folk.filter(taleDone).length, dawn = !g.isSandbox && profile.endings.includes('dawn'), key = `${g.currentDepth}:${folk.length}:${profile.heroes.length}:${asks}:${pals.length}:${beasts.length}:${done}:${dawn}`;
     g.town = { home: g.level, x: g.player.x, y: g.player.y };
-    if (g.townKey !== key || !g.townLevel) { g.townKey = key; g.townLevel = seeded(`${g.seed}:town:${key}`, () => buildTown(g.currentDepth, folk, g.isSandbox ? COMPANION_TEMPLATES.map(c => c.role) : profile.heroes)); }
+    if (g.townKey !== key || !g.townLevel) { g.townKey = key; g.townLevel = seeded(`${g.seed}:town:${key}`, () => buildTown(g.currentDepth, folk, g.isSandbox ? COMPANION_TEMPLATES.map(c => c.role) : profile.heroes, { friends: pals, mounts: beasts, want: asks, dawn })); }
     g.floorRules(); g.moveTo(g.townLevel, g.townLevel.spawnX, g.townLevel.spawnY); if (quiet) return;
     const next = nextBuilding(folk.length); audio.play('portal'); g.ui.toast('Lanternrest', 'big', folk.length ? `${folk.length} ${folk.length === 1 ? 'person lives' : 'people live'} here${next ? ` · ${next.name} at ${next.at}` : ''}` : 'An empty island with the fire lit. Send people home to it'); g.log('The wind smells of bread. You are home.'); g.save();
 }
@@ -79,7 +101,7 @@ export function updateTown(g: Game, dt: number) {
         if (!g.level.move(e, dx / d * 62 * dt, dy / d * 62 * dt, 14)) { e.goal = null; e.wait = 0.4; continue; } e.walk = (e.walk || 0) + dt * 6; e.moving = true; e.face = dx - dy > 0 ? 1 : -1;
     }
 }
-export function chat(e: Entity) { e.say = e.role && SWORN_LINES[e.role] && Math.random() < 0.6 ? SWORN_LINES[e.role] : pick(TOWN_LINES); e.sayTimer = 4.2; audio.play('ui'); }
+export function chat(g: Game, e: Entity) { if (e.rival) { e.say = pick(rivalById(e.rival)!.town); e.sayTimer = 4.6; audio.play('ui'); return; } if (!(e.role && Math.random() < 0.6) && e.who >= 0 && talk(g, e)) return; e.say = e.role && SWORN_LINES[e.role] && Math.random() < 0.6 ? SWORN_LINES[e.role] : pick(TOWN_LINES); e.sayTimer = 4.2; audio.play('ui'); }
 
 /** Things that refill each time a guardian falls. */
 export const ready = (g: Game, id: string) => (g.townUsed[id] ?? -1) < g.run.bosses;

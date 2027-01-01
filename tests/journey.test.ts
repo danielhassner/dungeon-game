@@ -91,7 +91,7 @@ describe('Lanternrest', () => {
     it.each([0, 1, 4, 9, 16, 40])('with %i people, every door can be reached', n => {
         const l = seeded(`t${n}`, () => buildTown(4, folk(n), Object.keys(FINALES))), walk = l.flood(Math.floor(l.spawnX / TILE), Math.floor(l.spawnY / TILE));
         expect(l.entities.filter(e => e.type === 'building').map(e => e.id)).toEqual(BUILDINGS.filter(b => b.at <= n).map(b => b.id)); expect(l.entities.filter(e => e.type === 'house').length).toBe(Math.min(HOUSES.length, Math.ceil(n / 2)));
-        for (const e of l.entities) if (e.type !== 'house') expect(walk[tileOf(l, e)], `${e.type} ${e.id || ''}`).toBeGreaterThanOrEqual(0);
+        for (const e of l.entities) if (e.type !== 'house' && !e.sky) expect(walk[tileOf(l, e)], `${e.type} ${e.id || ''}`).toBeGreaterThanOrEqual(0);
         expect(l.entities.some(e => e.type === 'enemy')).toBe(false); for (let i = 0; i < l.width; i++) for (const [x, y] of [[i, 0], [0, i], [i, l.height - 1], [l.width - 1, i]]) expect(l.tiles[y][x]).toBe(AIR);
         // Nothing is built on top of anything else.
         const used = new Set<string>(); for (const e of l.entities) if (e.type === 'building' || e.type === 'house') for (let y = 0; y < e.h; y++) for (let x = 0; x < e.w; x++) { const k = `${e.tx + x},${e.ty + y}`; expect(used.has(k), `${e.id || 'house'} overlaps at ${k}`).toBe(false); used.add(k); expect(l.tiles[e.ty + y][e.tx + x]).toBe(BLOCKED); }

@@ -19,6 +19,7 @@ Then open the address it prints. On Windows you can double-click `Dungeon_Game.b
 | Drink healing, drink mana | H, G |
 | Ultimate | T |
 | Hold companions here, focus on a monster | Z, X |
+| Ride, glide | Y |
 | Switch character | C |
 | Inventory, map, skills | Tab, M, K |
 | Fellowship, chronicle, photo mode | B, N, P |
@@ -43,9 +44,19 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 - Look for cracks in the walls. Heavy hits, explosions and bottled fire open hidden rooms. Mirrors, singing runes and stone faces guard others.
 - Monsters drop parts. Learn recipes by filling the bestiary, then craft at a workbench.
 - Rescued travelers move to Lanternrest, a town in the sky that keeps growing between runs. Waystones on floors 1, 4, 7 and so on lead there and back.
+- Townsfolk with a `!` want something. Each has a story in three parts that carries on between runs, and finishing it gives every later run a small gift.
+- Some floors have an island in the sky. Step into an updraft to glide across. Something you can ride may be waiting there, and mounts can glide from any edge.
+- Another adventurer is on their way down too. Race them, duel them, help them or give them a potion. Do it often enough and they stop being a rival.
+- Beneath floor 12 there is one more door. There are five endings, and the best ones depend on who you brought home. The Chronicle keeps track.
 - When a companion trusts you completely, their story ends in a boss fight of its own.
 - Embers last between runs. Spend them in the Sanctum on classes, familiars and small lasting gifts.
 - The daily dungeon has the same class, twists and floors for everyone on the same date. Any other run can be shared by its seed, shown in the Fellowship window.
+
+## Draw your own floor
+
+**Draw a floor** on the first screen opens the editor: paint ground, walls, sky, hazards and lands, then place monsters, guardians, treasure and signs. Left click draws, right click erases, the wheel zooms, and holding space or the middle button moves the map. The line at the top says what is missing before the floor can be played.
+
+**Shelf & share** turns the floor into a line of text. Anybody can paste it into their own editor, or open `your-address/#floor=CODE`. Codes are checked when they are opened, and a damaged one is refused. Floors you draw never touch your saved adventure or the leaderboard.
 
 ## Daily leaderboard
 
@@ -73,6 +84,8 @@ Set `TRUST_PROXY=1` only if the server sits behind a proxy you control. It rejec
 | `src/net`, `server` | The daily leaderboard, in the game and on a server |
 | `src/ui` | HUD, windows, settings, map, touch controls |
 | `public/items` | Item artwork |
+
+The music is played live from notes in `src/data/music.ts`, where the top of the file explains how to write a tune.
 
 To add an item picture, name it after the item (`public/items/Boots of Speed.webp`) and take the item off the `NO_IMAGE` list in `src/data/items.ts`.
 

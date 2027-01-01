@@ -19,6 +19,8 @@ import { $, button, confirmBox, el, esc } from './ui/dom';
 import { drawHall } from './ui/hall';
 import { PadMenu } from './ui/PadMenu';
 import { settings } from './ui/Settings';
+import { editor } from './ui/Editor';
+import { decode, encode, type Floor } from './engine/floorcode';
 
 const { master, music, sfx } = loadSettings();
 audio.settings = { master, music, sfx };
@@ -31,7 +33,7 @@ let game: Game | null = null, sandbox = false, color = '#f39c12', classId = 'wan
 async function launch(opts: GameOptions) {
     // The canvas uses these fonts, so they have to be ready before the first frame.
     await Promise.race([Promise.all([document.fonts.load("20px 'MedievalSharp'"), document.fonts.load("20px 'Pirata One'")]), new Promise(r => setTimeout(r, 1500))]).catch(() => 0);
-    $('home-view').hidden = true; $('color-picker-overlay').hidden = true; $('game-view').hidden = false;
+    $('home-view').hidden = true; $('color-picker-overlay').hidden = true; $('editor').hidden = true; $('game-view').hidden = false;
     game = new Game($<HTMLCanvasElement>('game-canvas'), opts); game.start();
 }
 function drawHome() {
@@ -62,6 +64,10 @@ function drawCreator() {
 
 $('start-btn').onclick = () => { if (loadSave()) confirmBox('Starting a new adventure replaces the saga you have saved.', 'Start over', () => showPicker(false)); else showPicker(false); };
 $('sandbox-btn').onclick = () => showPicker(true);
+// ── Floors people draw ─────────────────────────────────────────────────────
+const playFloor = (custom: Floor, id: string) => { try { sessionStorage.setItem('floor', JSON.stringify([encode(custom), id])); } catch { /* storage unavailable */ } void launch({ custom, classId: id, color: CLASSES[id].color, name: 'The Traveler' }); };
+const openEditor = (code?: string) => { $('home-view').hidden = true; editor.open(playFloor, () => { $('home-view').hidden = false; drawHome(); }, code); };
+$('editor-btn').onclick = () => openEditor();
 $('load-btn').onclick = () => { const save = loadSave(); if (save) void launch({ save }); };
 $('daily-btn').onclick = () => { const d = dailyFor(), s = loadSave('daily'); if (s?.daily?.date === d.date) void launch({ save: s }); else void launch({ daily: d, color: CLASSES[d.classId].color }); };
 $('sanctum-btn').onclick = () => openSanctum(drawHome);
@@ -129,7 +135,7 @@ setInterval(spawnBat, 2600);
 const pads = new Pads(), padMenu = new PadMenu(); let padTime = 0;
 (function padLoop(t: number) {
     if (game) return; requestAnimationFrame(padLoop); const dt = (t - padTime) / 1000; padTime = t; if (!pads.poll() || !pads.first) return;
-    padMenu.update(pads.first, dt, () => { if (board.isOpen) board.close(); else if (chronicle.isOpen) chronicle.close(); else if (settings.isOpen) settings.close(); else if (!$('sanctum-panel').hidden) $('close-sanctum').click(); else if (!$('confirm-box').hidden) $('confirm-box').hidden = true; else if (!$('color-picker-overlay').hidden) $('color-back-btn').click(); });
+    padMenu.update(pads.first, dt, () => { if (editor.isOpen) editor.close(); else if (board.isOpen) board.close(); else if (chronicle.isOpen) chronicle.close(); else if (settings.isOpen) settings.close(); else if (!$('sanctum-panel').hidden) $('close-sanctum').click(); else if (!$('confirm-box').hidden) $('confirm-box').hidden = true; else if (!$('color-picker-overlay').hidden) $('color-back-btn').click(); });
 })(0);
 
 for (let i = 0; i < 26; i++) { const m = el('i'); m.style.cssText = `left:${Math.random() * 100}%;top:${30 + Math.random() * 70}%;--s:${2 + Math.random() * 4}px;--d:${8 + Math.random() * 12}s;--c:${['#ffd98a', '#b9a4ff', '#8fe4ff', '#ffb3e2'][i % 4]};animation-delay:-${Math.random() * 20}s`; $('motes').append(m); }
@@ -137,4 +143,7 @@ for (let i = 0; i < 26; i++) { const m = el('i'); m.style.cssText = `left:${Math
 // ── Boot ───────────────────────────────────────────────────────────────────
 drawHome();
 let boot: string | null = null; try { boot = sessionStorage.getItem('boot'); sessionStorage.removeItem('boot'); } catch { /* storage unavailable */ }
-if (boot === 'load') $('load-btn').click(); else if (boot === 'new') showPicker(false);
+const sent = /^#floor=(.+)$/.exec(location.hash)?.[1]; if (sent) try { history.replaceState(null, '', location.pathname + location.search); } catch { /* not ours to change */ }
+if (boot === 'load') $('load-btn').click(); else if (boot === 'new') showPicker(false); else if (boot === 'editor') openEditor(); else if (boot === 'floor') { let f: Floor | null = null, id = 'warrior'; try { const [c, k] = JSON.parse(sessionStorage.getItem('floor') || '[]'); f = decode(c); if (CLASSES[k]) id = k; } catch { /* nothing to replay */ } if (f) playFloor(f, id); } else if (sent) openEditor(sent);
+// The door has a song of its own. It starts with your first click, because browsers insist.
+if (!game) audio.setTheme('title');

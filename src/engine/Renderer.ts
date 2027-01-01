@@ -1,3 +1,8 @@
+import { drawChild, drawDeco, drawKeepsake, drawKite, drawLamp, drawLastDoor, drawPrize, drawSign, drawSteed, drawUpdraft, SADDLE } from '../render/steeds';
+import { STEEDS } from '../data/steeds';
+import { rivalById } from '../data/rivals';
+import { mark as markOf } from './errands';
+import { ready as townReady } from './town';
 import { weaponClass, MATERIAL_TIERS } from '../data/items';
 import { BIOME_DB, BOSSES, ELITES, ENEMY_DB, HAZARD } from '../data/world';
 import { alpha, drawGlow, shade } from '../render/color';
@@ -57,7 +62,7 @@ export class Renderer {
         const { ctx: c, game: g } = this, { level, fx } = g;
         this.t += dt; const t = this.t;
         c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-        const biome = Object.keys(BIOME_DB).find(k => BIOME_DB[k] === level.biomeAt(g.player.x, g.player.y)) || 'crypt', fancy = this.fancy;
+        const biome = Object.keys(BIOME_DB).find(k => BIOME_DB[k] === level.biomeAt(g.player.x, g.player.y)) || 'crypt', fancy = this.fancy, sky = level.dawn ? 'dawn' : biome;
         if (fancy) c.clearRect(0, 0, g.width, g.height); else { c.fillStyle = '#050408'; c.fillRect(0, 0, g.width, g.height); }
         const sh = fx.shake, ox = sh ? (Math.random() - 0.5) * sh : 0, oy = sh ? (Math.random() - 0.5) * sh : 0;
         const cx = isoX(g.cam.x, g.cam.y), cy = isoY(g.cam.x, g.cam.y);
@@ -85,7 +90,7 @@ export class Renderer {
         if (fancy) {
             // The light map also painted the empty air. Cut it back out, then slide the sky in underneath.
             c.save(); c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); c.globalCompositeOperation = 'destination-in'; c.drawImage(this.mask, 0, 0, g.width, g.height); c.restore();
-            this.under(c, cx, cy, t, dt, biome);
+            this.under(c, cx, cy, t, dt, sky);
             drawMotes(c, BIOME_DB[biome].decor, cx, cy, hw, hh, t);
         }
 
@@ -270,7 +275,21 @@ export class Renderer {
             case 'chest': this.shadow(c, 0, 0, 24); if (e.isCorpse) { if (e.isSpecial) drawChest(c, true, true); else drawCorpse(c); } else drawChest(c, !!e.isSpecial, !!e.opened); if (e.inventory!.length && !e.isCorpse) this.lights.push([x, y - 14, 70, e.isSpecial ? '#d49bff' : '#ffd075', 0.6]); break;
             case 'npc': this.shadow(c, 0, 0, 20); if (g.player.x - g.player.y < e.x - e.y) c.scale(-1, 1); drawMerchant(c, t, !!e.god); this.lights.push([x, y - 22, 150, '#ffd98a', 0.8]); break;
             case 'recruitable_npc': { this.shadow(c, 0, 0, 18); drawHero(c, this.pose(e, t, e.color), { role: e.role, armor: '#7b6248', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#b4b8c0', helm: false }, 0, false, false); this.lights.push([x, y - 20, 110, '#bfe0ff', 0.6]); break; }
+            case 'updraft': drawUpdraft(c, t + e.x); this.lights.push([x, y - 30, 150, '#bfe8ff', 0.8]); break;
+            case 'wild': { const q = e.tame ? Math.sin(t * 0.5 + e.seed * 2) : Math.sin(t * 0.4); this.shadow(c, 0, 0, 27); if (q < 0) c.scale(-1, 1); c.scale(1.12, 1.12); drawSteed(c, e.id, t + (e.seed || 0), 0, false); this.lights.push([x, y - 26, 190, STEEDS[e.id].color, 0.9]); break; }
+            case 'champion': {
+                const r = e.rival ? rivalById(e.rival) : null, look: HeroLook = r ? { role: '', classId: r.classId, armor: r.armor, weapon: r.weapon, weaponColor: r.weaponColor, helm: false } : { role: e.role || '', armor: '#8a8498', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#dfe4ee', helm: false }, ps = this.pose(e, t, e.color), sw = e.swing > 0, a = Math.atan2(isoY(Math.cos(e.aim || 0), Math.sin(e.aim || 0)), isoX(Math.cos(e.aim || 0), Math.sin(e.aim || 0)));
+                this.shadow(c, 0, 0, 18); c.strokeStyle = e.color; c.globalAlpha = 0.7; c.lineWidth = 2; c.beginPath(); c.ellipse(0, 0, 21, 11, 0, 0, 7); c.stroke(); c.globalAlpha = 1; if (e.down) { c.translate(-20, -6); c.rotate(-1.45); } const f = (e.face || 1) < 0; if (f) c.scale(-1, 1); drawHero(c, { ...ps, swing: 0, flash: false }, look, a + (sw && look.weapon !== 'bow' && look.weapon !== 'staff' ? (0.5 - e.swing / 0.22) * 2 : 0), sw, f); this.lights.push([x, y - 20, 150, e.color, 0.65]); break;
+            }
+            case 'keepsake': this.shadow(c, 0, 0, 12); drawKeepsake(c, t); this.lights.push([x, y - 14, 180, '#ffd9a0', 0.95]); break;
+            case 'last-door': this.shadow(c, 0, 0, 36); drawLastDoor(c, t); this.lights.push([x, y - 20, 280, '#a8b4ff', 0.95]); break;
+            case 'lamp': { const age = e.lit === undefined ? -1 : g.time - e.lit; drawLamp(c, t, e.n, age); if (age >= 0) this.lights.push([x, y - 20, 330 * Math.min(1, age * 1.5), '#ffcf8a', 1]); break; }
+            case 'deco': this.shadow(c, 0, 0, 28); drawDeco(c, e.id, t); this.lights.push([x, y - 30, 150, '#ffd9a0', 0.5]); break;
+            case 'prize': this.shadow(c, 0, 0, 34); drawPrize(c, e.id, t, townReady(g, `isle:${e.id}`)); this.lights.push([x, y - 30, 210, '#dfe9ff', 0.6]); break;
+            case 'sign': this.shadow(c, 0, 0, 14); drawSign(c); this.lights.push([x, y - 24, 90, '#ffe0b0', 0.5]); break;
             case 'folk': {
+                if (e.child) { this.shadow(c, 0, 0, 12); if (e.face < 0) c.scale(-1, 1); drawChild(c, t, e.walk || 0, !!e.moving, g.level.town); this.lights.push([x, y - 14, 150, g.level.town ? '#ffcf7a' : '#b8c4ff', 0.9]); break; }
+                if (e.rival) { const r = rivalById(e.rival)!; this.shadow(c, 0, 0, 17); const f = e.face < 0; if (f) c.scale(-1, 1); drawHero(c, { t: t + e.seed, walk: e.walk || 0, moving: !!e.moving, swing: 0, wind: 0, color: r.color, flash: false, boss: false }, { role: '', classId: r.classId, armor: r.armor, weapon: 'fist', weaponColor: r.weaponColor, helm: false }, 0, false, f); this.lights.push([x, y - 20, 100, r.color, 0.5]); break; }
                 this.shadow(c, 0, 0, 17); const role = e.role || '', face = e.face < 0; if (face) c.scale(-1, 1); drawHero(c, { t: t + (e.seed || 0), walk: e.walk || 0, moving: !!e.moving, swing: 0, wind: 0, color: e.color, flash: false, boss: false }, { role, armor: shade(e.color, 0.7), weapon: 'fist', weaponColor: '#b4b8c0', helm: false }, 0, false, face);
                 this.lights.push([x, y - 20, e.lost ? 150 : 80, '#ffe0b0', e.lost ? 0.8 : 0.4]); break;
             }
@@ -348,8 +367,10 @@ export class Renderer {
 
     private hero(c: CanvasRenderingContext2D, p: Player, t: number) {
         const x = isoX(p.x, p.y), y = isoY(p.x, p.y), you = p === this.game.player, col = p.displayColor();
-        c.save(); c.translate(x, y); this.shadow(c, 0, 0, 18);
-        if (you) { c.strokeStyle = col; c.globalAlpha = 0.85; c.lineWidth = 2.2; c.beginPath(); c.ellipse(0, 0, 23, 12, 0, 0, 7); c.stroke(); c.globalAlpha = 1; }
+        const level = this.game.level, sky = p.z > 0 && level.isAir(p.x, p.y);
+        c.save(); c.translate(x, y); if (!sky) this.shadow(c, 0, 0, 18 * (1 - p.z / 170)); if (p.z > 0) { c.translate(0, -p.z); if (!p.mounted) { c.save(); if (p.face < 0) c.scale(-1, 1); drawKite(c, t); c.restore(); } }
+        if (p.mounted) { c.save(); c.scale(p.face * 1.12, 1.12); drawSteed(c, p.mounted, t, p.walk, p.moving && !this.game.isPaused, p.z > 0); c.restore(); c.translate(SADDLE[p.mounted][0] * p.face, -SADDLE[p.mounted][1]); this.lights.push([x, y - p.z - 30, 230, STEEDS[p.mounted].color, 0.8]); }
+        if (you && !p.mounted && !p.z) { c.strokeStyle = col; c.globalAlpha = 0.85; c.lineWidth = 2.2; c.beginPath(); c.ellipse(0, 0, 23, 12, 0, 0, 7); c.stroke(); c.globalAlpha = 1; }
         if (p.downed) { c.save(); c.translate(-20, -6); c.rotate(-1.45); c.globalAlpha = 0.85; drawHero(c, this.pose({ x: 0 }, 0, col), heroLook(p), 0, false, false); c.restore(); c.restore(); this.lights.push([x, y, 90, '#ff6a6a', 0.7]); return; }
         const swinging = p.swingTime > 0, w = weaponClass(p.equipment.weapon), k = swinging ? 1 - p.swingTime / p.swingMax : 0;
         const melee = !['bow', 'staff'].includes(w.kind), thrust = w.kind === 'spear' || w.kind === 'dagger';
@@ -361,7 +382,7 @@ export class Renderer {
         const face = swinging ? (isoX(Math.cos(p.swingAngle), Math.sin(p.swingAngle)) >= 0 ? 1 : -1) : p.face;
         c.scale(face * s, s);
         if (thrust && swinging) c.translate(Math.sin(k * Math.PI) * 7, 0);
-        drawHero(c, { t, walk: p.walk, moving: p.moving && !this.game.isPaused, swing: 0, wind: 0, color: col, flash: false, boss: false }, heroLook(p), aim, swinging, face < 0);
+        drawHero(c, { t, walk: p.walk, moving: p.moving && !this.game.isPaused && !p.mounted && !p.z, swing: 0, wind: 0, color: col, flash: false, boss: false }, heroLook(p), aim, swinging, face < 0);
         c.restore();
         if (p.flash > 0) this.flash(c, 1, '#ff3a2a', 0.9);
         if (p.fortressTimer > 0 || p.parryTimer > 0 || p.armorBuffs.length || p.manaShieldTimer > 0) { const q = p.fortressTimer > 0 ? '#dfe6f2' : p.parryTimer > 0 ? '#ffe27a' : p.manaShieldTimer > 0 ? '#5aa8ff' : '#c9d6e6'; c.strokeStyle = q; c.globalAlpha = 0.55 + Math.sin(t * 8) * 0.15; c.lineWidth = 2.4; c.beginPath(); c.ellipse(0, -30, 27, 39, 0, 0, 7); c.stroke(); c.globalAlpha = 0.1; c.fillStyle = q; c.fill(); c.globalAlpha = 1; }
@@ -392,7 +413,7 @@ export class Renderer {
     /** Multiplies the scene by a low-resolution light map, so darkness really is dark. */
     private applyLight(cx: number, cy: number, hw: number, hh: number, dt: number) {
         const { lctx: l, light, game: g, ctx: c } = this, b = g.level.biomeAt(g.player.x, g.player.y).light;
-        const want = [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12 + (({ aurora: [2, 20, 18], heat: [22, 11, 0], embers: [18, 6, 0], snow: [16, 18, 24], storm: [-9, -7, 0], fog: [10, 11, 15], petals: [13, 6, 11], clear: [6, 7, 12] } as Record<string, number[]>)[g.level.weather]?.[i] || 0) + (g.level.town ? [62, 48, 58][i] : 0)), k = 1 - Math.exp(-dt * 2), fl = g.sky.flash * 120;
+        const want = [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12 + (({ aurora: [2, 20, 18], heat: [22, 11, 0], embers: [18, 6, 0], snow: [16, 18, 24], storm: [-9, -7, 0], fog: [10, 11, 15], petals: [13, 6, 11],  clear: [6, 7, 12] } as Record<string, number[]>)[g.level.weather]?.[i] || 0) + (g.level.town ? g.level.dawn ? [128, 104, 84][i] : [62, 48, 58][i] : 0)), k = 1 - Math.exp(-dt * 2), fl = g.sky.flash * 120;
         this.ambient = this.ambient.map((v, i) => v + (want[i] - v) * k);
         l.globalCompositeOperation = 'source-over'; l.globalAlpha = 1; l.fillStyle = `rgb(${this.ambient.map(v => Math.min(255, v + fl) | 0).join()})`; l.fillRect(0, 0, light.width, light.height);
         l.globalCompositeOperation = 'lighter'; const s = light.width / (hw * 2);
@@ -476,12 +497,16 @@ export class Renderer {
             if (e.dead || e.disguised || level.fogAt(e.x, e.y) !== 2) continue;
             const x = isoX(e.x, e.y), y = isoY(e.x, e.y); if (!seen(x, y)) continue;
             const s = (e.size || 1) * (e.isSmall ? 0.62 : 1), top = y - 68 * s - 8;
+            if (e.type === 'enemy' && e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y - 70);
             if (e.type === 'enemy' || e.type === 'enchanted_ally') {
                 if (e.elite) label(`${ELITES[e.elite].name} ${e.enemyType}`, x, top - 7, ELITES[e.elite].color, 13);
                 if (e.boss === undefined && (e.hp! < e.maxHp! || e.elite)) bar(x, top, 46 * Math.min(s, 1.5), e.hp! / e.maxHp!, e.type === 'enchanted_ally' ? '#5fe08a' : e.elite ? ELITES[e.elite].color : '#e8433f');
             } else if (e.type === 'mirror_image') bar(x, top, 40, e.hp! / e.maxHp!, '#a29bfe');
             else if (e.type === 'recruitable_npc') { label(e.name, x, top - 8, '#bfe0ff', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffe27a', 25); }
-            else if (e.type === 'folk') { if (e.lost) { label(e.name, x, top - 8, '#ffe0b0', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffd98a', 25); } else if (Math.hypot(e.x - g.player.x, e.y - g.player.y) < 230) label(e.name, x, top - 4, '#ffe9c8', 12, 0.9); if (e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y); }
+            else if (e.type === 'champion') { label(e.name, x, top - 9, e.color, 14); if (!e.down && e.fighting) bar(x, top, 46, e.hp! / e.maxHp!, '#8fd0ff'); if (e.down) label('down', x, y + 22, '#ff9a9a', 13); else if (!e.ally && !e.calm && !e.met) label('!', x, top - 26 + Math.sin(t * 4) * 3, e.color, 25); if (e.sayTimer > 0) bubble(e.say, Math.min(4.2, e.sayTimer), x, y); }
+            else if (e.type === 'keepsake') label(e.name, x, y - 40, '#ffe6c0', 13);
+            else if (e.type === 'updraft') { if (e.name && Math.hypot(e.x - g.player.x, e.y - g.player.y) < 330) label(e.name, x, y - 62, '#dff2ff', 12, 0.9); }
+            else if (e.type === 'folk') { const mk = level.town && e.who >= 0 ? markOf(g, e) : ''; if (mk) label(mk, x, top - 20 + Math.sin(t * 4) * 3, mk === '?' ? '#8dffb0' : mk === '!' ? '#ffd98a' : '#b9b4c8', mk === '…' ? 20 : 25); if (e.lost) { label(e.name, x, top - 8, '#ffe0b0', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffd98a', 25); } else if (e.name && (e.child || Math.hypot(e.x - g.player.x, e.y - g.player.y) < 230)) label(e.name, x, top - (e.child ? -18 : 4), '#ffe9c8', 12, 0.9); if (e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y); }
             else if (e.type === 'npc') { label(e.name, x, top - 12, '#ffe9a8', 14); if (g.quest?.completed) label('?', x, top - 29 + Math.sin(t * 4) * 3, '#ffe27a', 27); }
         }
         for (const p of g.roster) if (p !== g.player && level.fogAt(p.x, p.y) === 2) { const x = isoX(p.x, p.y), y = isoY(p.x, p.y) - 80; label(p.name.split(' ')[0], x, y - 5, p.downed ? '#ff8a8a' : '#cfeaff', 13); if (!p.downed) bar(x, y, 40, p.hp / p.maxHp, '#5fe08a', 4); }

@@ -3,17 +3,17 @@ export interface Building { id: string; name: string; icon: string; /** People n
 const B = (id: string, icon: string, name: string, at: number, x: number, y: number, w: number, h: number, desc: string): Building => ({ id, icon, name, at, x, y, w, h, desc });
 /** x and y are the tile of the top corner. The front faces the camera. */
 export const BUILDINGS: Building[] = [
-    B('hearth', '🔥', 'The Hearth', 0, 15, 15, 2, 2, 'Rest here. Everyone is made whole.'),
-    B('stall', '🏮', 'Lantern Market', 1, 9, 12, 2, 3, 'A merchant, with better stock than you will find in the dark.'),
-    B('workshop', '⚒️', 'The Workshop', 2, 12, 8, 3, 2, 'Craft from monster parts, temper and reforge.'),
-    B('garden', '🌿', 'Moon Garden', 4, 18, 8, 3, 2, 'Pick two healing potions after every guardian.'),
-    B('observatory', '🔭', 'The Observatory', 6, 8, 17, 3, 3, 'Read the coming weather, and the daily leaderboard.'),
-    B('library', '📚', 'Library of Second Thoughts', 8, 13, 21, 3, 2, 'Change what your abilities evolved into.'),
-    B('riftgate', '🌀', 'The Rift Gate', 10, 22, 13, 2, 3, 'A rift trial of your choosing after every guardian.'),
-    B('tree', '🌳', 'The Wishing Tree', 13, 20, 20, 3, 3, 'One free boon after every guardian.'),
+    B('hearth', '🔥', 'The Hearth', 0, 25, 25, 2, 2, 'Rest here. Everyone is made whole.'),
+    B('stall', '🏮', 'Lantern Market', 1, 19, 22, 2, 3, 'A merchant, with better stock than you will find in the dark.'),
+    B('workshop', '⚒️', 'The Workshop', 2, 22, 18, 3, 2, 'Craft from monster parts, temper and reforge.'),
+    B('garden', '🌿', 'Moon Garden', 4, 28, 18, 3, 2, 'Pick two healing potions after every guardian.'),
+    B('observatory', '🔭', 'The Observatory', 6, 18, 27, 3, 3, 'Read the coming weather, and the daily leaderboard.'),
+    B('library', '📚', 'Library of Second Thoughts', 8, 23, 31, 3, 2, 'Change what your abilities evolved into.'),
+    B('riftgate', '🌀', 'The Rift Gate', 10, 32, 23, 2, 3, 'A rift trial of your choosing after every guardian.'),
+    B('tree', '🌳', 'The Wishing Tree', 13, 30, 30, 3, 3, 'One free boon after every guardian.'),
 ];
 /** Houses go up in this order, one for every two people. */
-export const HOUSES = [[5, 12], [22, 9], [9, 23], [24, 18], [6, 15], [17, 24], [25, 13], [16, 5]] as const;
+export const HOUSES = [[15, 22], [32, 19], [19, 33], [34, 28], [16, 25], [27, 34], [35, 23], [26, 15]] as const;
 export const nextBuilding = (n: number) => BUILDINGS.find(b => b.at > n) || null;
 
 export const TOWN_LINES = [

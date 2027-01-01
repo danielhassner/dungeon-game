@@ -3,6 +3,7 @@ import { WILDS, BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, HAZARD, HAZARD_OF, 
 import { ITEM_POOL, byType, getRandomLoot, getRandomSpellbook, goldPile } from '../data/items';
 import { STARTER_GEAR } from '../data/companions';
 import type { Path } from '../data/paths';
+import { WILD } from '../data/steeds';
 import type { Entity } from './entity';
 import { placePuzzle } from './puzzles';
 import { TILE, clamp, pick, rand } from './iso';
@@ -28,11 +29,11 @@ export class Level {
     /** One HAZARD number per tile. */
     hazard: Uint8Array;
     /** A twist that only applies to this floor. */
-    omen: string | null = null;
+    omen: string | null = null; /** Something worth telling people about as they arrive. Not saved. */ hint: string | null = null;
     /** Rift arenas are not part of the stairs, and are never saved. */
     trial = false;
     /** Lanternrest: no walls, no monsters, no darkness. */
-    town = false;
+    town = false; /** Since the true ending, it is morning there. */ dawn = false;
     /** The way down that led here, and what falls from its sky. */
     path: Path | null = null; weather = 'clear';
     /** Walls that would like to be hit. */
@@ -70,6 +71,10 @@ export class Level {
     /** Ground that hurts. Ice is only awkward. */
     harmful(tx: number, ty: number) { const h = this.inBounds(tx, ty) ? this.hazard[ty * this.width + tx] : 0; return h !== 0 && h !== HAZARD.ice; }
     solid(tx: number, ty: number) { return !this.inBounds(tx, ty) || (this.tiles[ty][tx] !== FLOOR && this.tiles[ty][tx] !== OPEN_DOOR); }
+    /** What stops an arrow or a glance. Open sky does not. */
+    opaque(tx: number, ty: number) { return this.solid(tx, ty) && (!this.inBounds(tx, ty) || this.tiles[ty][tx] !== AIR); }
+    stops(x: number, y: number) { return this.opaque(Math.floor(x / TILE), Math.floor(y / TILE)); }
+    isAir(x: number, y: number) { return this.tileAt(x, y) === AIR; }
     isWall(x: number, y: number) { return this.solid(Math.floor(x / TILE), Math.floor(y / TILE)); }
     blocked(x: number, y: number, r: number) { return this.isWall(x - r, y - r) || this.isWall(x + r, y - r) || this.isWall(x - r, y + r) || this.isWall(x + r, y + r); }
 
@@ -97,7 +102,7 @@ export class Level {
     }
     lineOfSight(ax: number, ay: number, bx: number, by: number) {
         const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 14);
-        for (let i = 1; i < n; i++) if (this.isWall(ax + (bx - ax) * i / n, ay + (by - ay) * i / n)) return false;
+        for (let i = 1; i < n; i++) if (this.stops(ax + (bx - ax) * i / n, ay + (by - ay) * i / n)) return false;
         return true;
     }
     /** Nearest open spot to a point, searching outwards. */
@@ -124,15 +129,16 @@ export class Level {
             for (let d = 0; d < viewDist * TILE; d += 24) {
                 const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
                 if (!this.inBounds(tx, ty)) break;
-                this.fog[ty][tx] = 2;
-                if (this.solid(tx, ty)) break;
+                // Sky is never "seen", so the rock around it keeps its edges.
+                if (this.tiles[ty][tx] !== AIR) this.fog[ty][tx] = 2;
+                if (this.opaque(tx, ty)) break;
                 x += c; y += s;
             }
         }
         // Reveal the walls next to every visible floor tile so corners have no holes.
         const vis: [number, number][] = [];
         for (let y = 1; y < this.height - 1; y++) for (let x = 1; x < this.width - 1; x++) if (this.fog[y][x] === 2 && !this.solid(x, y)) vis.push([x, y]);
-        for (const [x, y] of vis) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.solid(x + dx, y + dy)) this.fog[y + dy][x + dx] = 2;
+        for (const [x, y] of vis) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.opaque(x + dx, y + dy)) this.fog[y + dy][x + dx] = 2;
     }
     updateFlow(px: number, py: number) {
         const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE), key = ty * this.width + tx;
@@ -226,6 +232,7 @@ export class Level {
         if (d > 1 && (kind === 'treasure' || rnd() < 0.6)) this.placeVault();
         if (boss) this.placeBoss(exit);
         this.populate(start, exit, opts, boss);
+        if (!boss && d > 1 && (kind === 'rift' || rnd() < 0.62)) this.placeIsland();
         for (let i = d < 2 ? 1 : kind === 'riddle' ? 2 : rnd() < 0.6 ? 1 : 0; i > 0; i--) this.placeSecret();
         this.placeHazards();
         this.placeTorches();
@@ -276,15 +283,40 @@ export class Level {
     }
 
     /** A round arena floating in the sky, for rift trials. */
-    static arena(depth: number, biome: string) {
-        const l = new Level(depth, {}, true, 28), c = 14; l.trial = true;
-        for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) { l.biomeMap[y][x] = biome; const d = Math.hypot(x - c + 0.5, y - c + 0.5); if (d < 8.6 && !(Math.abs(Math.abs(x - c + 0.5) - 4) < 0.6 && Math.abs(Math.abs(y - c + 0.5) - 4) < 0.6)) l.tiles[y][x] = FLOOR; }
+    static arena(depth: number, biome: string, R = 8.6) {
+        const size = R > 9 ? Math.ceil(R * 2) + 10 : 28, l = new Level(depth, {}, true, size), c = size / 2; l.trial = true;
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { l.biomeMap[y][x] = biome; const d = Math.hypot(x - c + 0.5, y - c + 0.5); if (d < R && (R > 9 || !(Math.abs(Math.abs(x - c + 0.5) - 4) < 0.6 && Math.abs(Math.abs(y - c + 0.5) - 4) < 0.6))) l.tiles[y][x] = FLOOR; }
         l.spawnX = l.spawnY = c * TILE; l.rooms = [{ x: 6, y: 6, w: 16, h: 16, cx: c, cy: c }];
         return l;
     }
     spawnSecretBoss(index: number = SECRET_BOSS, k = 2) {
         const b = BOSSES[index], hp = Math.round(floorHp(this.depth) * b.hp * k * rules.hp); this.bossAlive = true;
         this.entities.push({ x: this.spawnX, y: this.spawnY - 4 * TILE, type: 'enemy', enemyType: b.name, boss: index, hp, maxHp: hp, dead: false, baseColor: b.color, size: b.size, abilityCd: 2.5, attackCd: 1 });
+    }
+
+    /** Breaks a hole in the rock with an island in the middle of it. You can only get there by air. */
+    private placeIsland() {
+        const w = this.width, reach = this.flood(Math.floor(this.spawnX / TILE), Math.floor(this.spawnY / TILE)), at = (x: number, y: number) => ({ x: (x + 0.5) * TILE, y: (y + 0.5) * TILE });
+        const busy = new Set(this.entities.map(e => Math.floor(e.y / TILE) * w + Math.floor(e.x / TILE)));
+        for (const s of [12, 11, 10, 9, 8]) for (let t = 0; t < 260; t++) {
+            const x0 = 2 + Math.floor(rnd() * (w - s - 4)), y0 = 2 + Math.floor(rnd() * (w - s - 4)), shore: [number, number][] = []; let ok = true;
+            for (let y = y0 - 1; y <= y0 + s && ok; y++) for (let x = x0 - 1; x <= x0 + s; x++) {
+                const edge = x < x0 || y < y0 || x === x0 + s || y === y0 + s, tile = this.tiles[y][x]; if (tile === WALL) continue;
+                // Anything that touches the gap has to be somewhere you can already walk, or this would be a back door into a vault.
+                if (!edge || tile !== FLOOR || reach[y * w + x] < 0) { ok = false; break; } shore.push([x, y]);
+            }
+            const cx = x0 + s / 2, cy = y0 + s / 2, flat = shore.filter(([x, y]) => !busy.has(y * w + x) && (x >= x0 && x < x0 + s) !== (y >= y0 && y < y0 + s)); if (!ok || !flat.length || shore.length > s * 2) continue;
+            const look = pick(['garden', 'astral', 'spectral', 'ruins', 'frozen']), r = Math.min(2.7, (s - 4) / 2), land: [number, number][] = [];
+            for (let y = y0; y < y0 + s; y++) for (let x = x0; x < x0 + s; x++) { const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy); if (d < r + Math.sin(Math.atan2(dy, dx) * 3) * 0.35) { this.tiles[y][x] = FLOOR; this.biomeMap[y][x] = look; land.push([x, y]); } else if (Math.abs(dx) + Math.abs(dy) < s * 0.86) this.tiles[y][x] = AIR; }
+            // The corners stay rock, so make sure the gap really reaches the shore.
+            const from = flat.reduce((m, q) => Math.hypot(q[0] + 0.5 - cx, q[1] + 0.5 - cy) < Math.hypot(m[0] + 0.5 - cx, m[1] + 0.5 - cy) ? q : m), steps = 24; for (let i = 1; i < steps; i++) { const x = Math.floor(from[0] + 0.5 + (cx - from[0] - 0.5) * i / steps), y = Math.floor(from[1] + 0.5 + (cy - from[1] - 0.5) * i / steps); for (const [a, b] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) { const xx = x + a, yy = y + b; if (xx >= x0 && yy >= y0 && xx < x0 + s && yy < y0 + s && this.tiles[yy][xx] === WALL) this.tiles[yy][xx] = AIR; } }
+            const near = land.reduce((m, q) => Math.hypot(q[0] - from[0], q[1] - from[1]) < Math.hypot(m[0] - from[0], m[1] - from[1]) ? q : m), a = at(...from), b = at(...near), mid = { x: cx * TILE, y: cy * TILE };
+            this.entities.push({ ...a, type: 'updraft', toX: mid.x, toY: mid.y, dead: false }, { ...b, type: 'updraft', toX: a.x, toY: a.y, sky: true, dead: false });
+            const prize = rnd(); if (prize < 0.42) this.entities.push({ ...mid, type: 'wild', id: pick(WILD), sky: true, dead: false });
+            else this.entities.push({ ...mid, type: 'chest', isSpecial: true, sky: true, inventory: [goldPile(Math.round((50 + rnd() * 60) * (1 + this.depth * 0.3))), ...getRandomLoot(this.depth + 1, 650 + this.depth * 110, 2, false, 1)], dead: false });
+            const far = land.filter(q => Math.hypot(q[0] - near[0], q[1] - near[1]) > 1.9 && Math.hypot(q[0] + 0.5 - cx, q[1] + 0.5 - cy) > 1.1), extra = rnd(), q = far.length ? pick(far) : null; if (q && extra < 0.75) this.entities.push({ ...at(...q), sky: true, dead: false, ...(extra < 0.22 ? { type: 'shrine' } : extra < 0.4 ? { type: 'well', uses: 3 } : extra < 0.55 ? { type: 'fountain' } : { type: 'chest', inventory: [getRandomSpellbook()] }) } as Entity);
+            return;
+        }
     }
 
     /** A small room behind a cracked wall. The crack always faces the camera, so there is something to notice. */
@@ -423,7 +455,7 @@ export class Level {
         }
     }
 
-    private placeTorches() {
+    placeTorches() {
         for (let y = 1; y < this.height - 1; y++) for (let x = 1; x < this.width - 1; x++) {
             if (this.tiles[y][x] !== WALL) continue;
             const l = this.tiles[y + 1][x] === FLOOR, r = this.tiles[y][x + 1] === FLOOR;

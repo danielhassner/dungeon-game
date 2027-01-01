@@ -1,10 +1,10 @@
+import { Conductor } from './score';
+
 /** Every sound is synthesised with WebAudio, so there are no audio files to download. */
 export type Sfx = 'swing' | 'hit' | 'crit' | 'hurt' | 'kill' | 'coin' | 'pickup' | 'equip' | 'potion' | 'cast' | 'fire' | 'ice' | 'lightning' | 'dark' | 'holy' | 'poison' | 'boom'
     | 'door' | 'stairs' | 'level' | 'quest' | 'ui' | 'deny' | 'dash' | 'bow' | 'roar' | 'break' | 'parry' | 'death' | 'victory' | 'heal' | 'ult' | 'star' | 'react' | 'boon' | 'portal' | 'wish';
 
 export interface AudioSettings { master: number; music: number; sfx: number; }
-
-const SCALE = [0, 2, 3, 5, 7, 8, 10]; // natural minor
 
 class AudioEngine {
     settings: AudioSettings = { master: 0.7, music: 0.5, sfx: 0.8 };
@@ -13,16 +13,14 @@ class AudioEngine {
     private noise!: AudioBuffer;
     private last = new Map<string, number>();
     private timer = 0;
-    private step = 0;
-    /** 0 = calm exploring, 1 = fighting, 2 = boss. */
+    /** 0 = calm exploring, 1 = fighting, 2 = guardian, 3 = a guardian who is losing. */
     intensity = 0;
-    /** Each kind of place has its own scale and root, so floors sound different too. */
-    private mood = { scale: SCALE, root: 0, shimmer: 0 };
-    setMood(biome: string) {
-        const m = ({ haven: [[0, 2, 4, 5, 7, 9, 11], 5, 0.9], garden: [[0, 2, 4, 6, 7, 9, 11], 3, 1], astral: [[0, 2, 4, 6, 7, 9, 11], -2, 1], frozen: [[0, 2, 3, 5, 7, 9, 10], 2, 0.7], golden: [[0, 2, 4, 5, 7, 9, 11], 0, 0.6], magma: [[0, 1, 3, 5, 7, 8, 10], -3, 0], void: [[0, 1, 4, 5, 7, 8, 11], -4, 0.5], prison: [[0, 1, 3, 5, 6, 8, 10], -2, 0], sewers: [[0, 1, 3, 5, 6, 8, 10], 1, 0.1], ruins: [[0, 2, 3, 5, 7, 9, 10], 0, 0.4], library: [[0, 2, 3, 5, 7, 8, 11], 1, 0.4], spectral: [[0, 2, 3, 6, 7, 8, 11], 3, 0.8] } as unknown as Record<string, [number[], number, number]>)[biome] || [SCALE, 0, 0.2];
-        this.mood = { scale: m[0], root: m[1], shimmer: m[2] };
-    }
-    private drone: OscillatorNode[] = [];
+    private theme: string | null = null; private band: Conductor | null = null;
+    /** Chooses the music for a kind of place, a guardian or a moment. Fades over from whatever was playing. */
+    setTheme(id: string | null, fade = 2.2) { if (id === this.theme) return; this.theme = id; this.band?.play(id, fade); if (id) this.onSong?.(id); }
+    get song() { return this.theme; }
+    /** Told about every song that starts, so the Chronicle can remember it. */
+    onSong: ((id: string) => void) | null = null;
 
     /** Browsers only allow sound after a click or key press, so this is called from one. */
     unlock() {
@@ -39,13 +37,13 @@ class AudioEngine {
         this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
         const d = this.noise.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-        this.applySettings();
+        this.applySettings(); this.startMusic();
     }
     applySettings() {
         if (!this.ctx) return;
         const t = this.ctx.currentTime, s = this.settings;
         this.master.gain.setTargetAtTime(s.master, t, 0.05);
-        this.music.gain.setTargetAtTime(s.music * 0.5, t, 0.05);
+        this.music.gain.setTargetAtTime(s.music * 0.85, t, 0.05);
         this.sfx.gain.setTargetAtTime(s.sfx * 0.6, t, 0.05);
         this.echo.gain.setTargetAtTime(0.35 * s.sfx, t, 0.05);
     }
@@ -114,39 +112,11 @@ class AudioEngine {
         }
     }
 
-    /** Slow generative score: a drone, a wandering minor melody, and a pulse when danger is near. */
+    /** Lets the orchestra in. It writes a fifth of a second ahead, so a slow frame never makes it stumble. */
     startMusic() {
         if (!this.ctx || this.timer) return;
-        const c = this.ctx;
-        for (const [f, v] of [[55, 0.22], [82.4, 0.09], [110.3, 0.06]] as const) {
-            const o = c.createOscillator(), g = c.createGain(), l = c.createBiquadFilter();
-            o.type = 'sawtooth'; o.frequency.value = f; l.type = 'lowpass'; l.frequency.value = 190; g.gain.value = v;
-            o.connect(l).connect(g).connect(this.music); o.start(); this.drone.push(o);
-        }
-        this.timer = window.setInterval(() => this.tick(), 250);
-    }
-    private note(freq: number, dur: number, vol: number, type: OscillatorType) {
-        const c = this.ctx!, t = c.currentTime + 0.02, o = c.createOscillator(), g = c.createGain(), l = c.createBiquadFilter();
-        o.type = type; o.frequency.value = freq; l.type = 'lowpass'; l.frequency.value = 1300;
-        g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-        o.connect(l).connect(g).connect(this.music); g.connect(this.echo);
-        o.start(t); o.stop(t + dur + 0.05);
-    }
-    private tick() {
-        if (!this.ctx || this.ctx.state !== 'running' || this.settings.music === 0) return;
-        const s = this.step++, roots = [0, 0, -4, -2], root = roots[(s >> 5) % 4];
-        const hz = (deg: number, oct: number) => 110 * 2 ** (oct + (this.mood.scale[((deg % 7) + 7) % 7] + root + this.mood.root) / 12);
-        if (this.mood.shimmer && Math.random() < this.mood.shimmer * 0.16) this.note(hz([0, 2, 4, 6][Math.floor(Math.random() * 4)], 3), 3.4, 0.05, 'sine');
-        if (s % 32 === 0) this.note(hz(0, -1), 7, 0.4, 'triangle');
-        if (s % 4 === 0 && Math.random() < 0.42) this.note(hz(Math.floor(Math.random() * 7), 1 + (Math.random() < 0.3 ? 1 : 0)), 2.6, 0.13, 'triangle');
-        if (this.intensity > 0) {
-            if (s % 4 === 0) this.note(hz(0, -1), 0.3, 0.5, 'square');
-            if (s % 8 === 6) this.note(hz(s % 16 === 6 ? 4 : 2, 0), 0.35, 0.16, 'sawtooth');
-        }
-        if (this.intensity > 1) {
-            if (s % 2 === 0) this.note(hz([0, 2, 4, 5][(s >> 1) % 4], 1), 0.24, 0.12, 'sawtooth');
-            if (s % 4 === 2) this.note(hz(0, -1), 0.2, 0.36, 'square');
-        }
+        this.band = new Conductor(this.ctx, this.music); this.band.play(this.theme);
+        this.timer = window.setInterval(() => { if (!this.ctx || this.ctx.state !== 'running' || this.settings.music === 0 || !this.band) return; this.band.intensity = this.intensity; this.band.write(this.ctx.currentTime + (document.hidden ? 1.3 : 0.22)); }, 60);
     }
 }
 export const audio = new AudioEngine();

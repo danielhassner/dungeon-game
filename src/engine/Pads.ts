@@ -3,7 +3,7 @@ import { unIso } from './iso';
 import type { Controls, Player } from './Player';
 
 /** Standard gamepad layout, the same numbering for Xbox, PlayStation and most others. */
-export const BTN = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, l3: 10, up: 12, down: 13, left: 14, right: 15 };
+export const BTN = { a: 0, b: 1, x: 2, y: 3, lb: 4, rb: 5, lt: 6, rt: 7, view: 8, menu: 9, l3: 10, r3: 11, up: 12, down: 13, left: 14, right: 15 };
 const DEAD = 0.24;
 
 /** One controller, with fresh presses worked out by comparing against the last frame. */
