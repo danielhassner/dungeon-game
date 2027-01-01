@@ -8,6 +8,9 @@ import { pick, TILE, tileHash } from './iso';
 import { AIR, BLOCKED, FLOOR, Level } from './Level';
 import { openRift } from './journey';
 import { ISLETS } from '../data/steeds';
+import { GATE, LANDING } from '../data/isles';
+import { charted, placeJetty } from './fishing';
+import { enterHome } from './home';
 import { rivalById, type Rival } from '../data/rivals';
 import { TALES, taleDone } from '../data/requests';
 import { active, talk, waiting } from './errands';
@@ -22,7 +25,7 @@ const at = (x: number, y: number) => ({ x: x * TILE, y: y * TILE });
 export const built = (n: number) => BUILDINGS.filter(b => b.at <= n);
 
 /** Everything about a town that is not simply how many people live there. */
-export interface Extra { friends?: Rival[]; mounts?: string[]; dawn?: boolean; /** People with something to say, who should not be indoors. */ want?: number[]; }
+export interface Extra { friends?: Rival[]; mounts?: string[]; dawn?: boolean; /** People with something to say, who should not be indoors. */ want?: number[]; /** Somewhere on the map has turned up. */ gate?: boolean; }
 export function buildTown(depth: number, folk: Folk[], heroes: string[], extra: Extra = {}): Level {
     const l = new Level(depth, {}, true, SIZE), n = folk.length, here = built(n), houses = HOUSES.slice(0, Math.min(HOUSES.length, Math.ceil(n / 2))), W = l.width;
     l.town = true; l.weather = 'petals'; l.dawn = !!extra.dawn;
@@ -33,7 +36,7 @@ export function buildTown(depth: number, folk: Folk[], heroes: string[], extra: 
         l.tiles[y][x] = d < edge ? FLOOR : AIR; l.biomeMap[y][x] = 'haven';
     }
     const solid = (x: number, y: number, w: number, h: number, pad: number) => { for (let yy = y - pad; yy < y + h + pad; yy++) for (let xx = x - pad; xx < x + w + pad; xx++) if (l.tiles[yy]?.[xx] === AIR) l.tiles[yy][xx] = FLOOR; };
-    for (const b of here) solid(b.x, b.y, b.w, b.h, 1); for (const [x, y] of houses) solid(x, y, 2, 2, 1);
+    for (const b of here) solid(b.x, b.y, b.w, b.h, 1); solid(31, 17, 1, 4, 1); for (const [x, y] of houses) solid(x, y, 2, 2, 1);
     // Paths from the plaza to every door.
     for (let y = 22; y <= 30; y++) for (let x = 22; x <= 30; x++) if (Math.hypot(x + 0.5 - C, y + 0.5 - C) < 3.5) pave(x, y);
     const lane = (tx: number, ty: number) => { let x = 26, y = 28; while (x !== tx) { pave(x, y); x += Math.sign(tx - x); } while (y !== ty) { pave(x, y); y += Math.sign(ty - y); } pave(x, y); };
@@ -47,14 +50,18 @@ export function buildTown(depth: number, folk: Folk[], heroes: string[], extra: 
     const posts = Array.from({ length: 8 }, (_, i) => at(C + Math.cos(i / 8 * 6.283 + 0.39) * 4.4, C + Math.sin(i / 8 * 6.283 + 0.39) * 4.4)); posts.forEach((p, i) => l.entities.push({ ...p, type: 'lantern', next: posts[(i + 1) % 8], seed: i, dead: false }));
     heroes.forEach((role, i) => { const a = -2.3 + i * 0.42, t = COMPANION_TEMPLATES.find(c => c.role === role); l.entities.push({ ...at(C + Math.cos(a) * 6.2, C + Math.sin(a) * 6.2), type: 'statue', role, color: t?.color || '#ffd75a', dead: false }); });
     // Little islands all around, close enough to glide to.
-    for (const q of ISLETS) {
-        const r = q.r, D = Math.max(R, 11.5) + r + 3.7, ix = C + Math.cos(q.a) * D, iy = C + Math.sin(q.a) * D, look = ({ orchard: 'garden', chimes: 'astral', wreck: 'ruins', pond: 'frozen', meadow: 'haven' } as Record<string, string>)[q.id];
-        for (let y = Math.floor(iy - r - 1); y <= iy + r + 1; y++) for (let x = Math.floor(ix - r - 1); x <= ix + r + 1; x++) { const dx = x + 0.5 - ix, dy = y + 0.5 - iy; if (l.tiles[y]?.[x] === AIR && Math.hypot(dx, dy) < r + Math.sin(Math.atan2(dy, dx) * 3 + q.a) * 0.3) { l.tiles[y][x] = FLOOR; l.biomeMap[y][x] = look; } }
+    for (const q of [...ISLETS, LANDING, ...(extra.gate ? [GATE] : [])] as { id: string; name: string; a: number; r: number; look?: string }[]) {
+        const r = q.r, D = Math.max(R, 11.5) + r + 3.7, ix = C + Math.cos(q.a) * D, iy = C + Math.sin(q.a) * D, look = q.look || ({ orchard: 'garden', chimes: 'astral', wreck: 'ruins', pond: 'frozen', meadow: 'haven' } as Record<string, string>)[q.id];
+        const land: [number, number][] = []; for (let y = Math.floor(iy - r - 1); y <= iy + r + 1; y++) for (let x = Math.floor(ix - r - 1); x <= ix + r + 1; x++) { const dx = x + 0.5 - ix, dy = y + 0.5 - iy; if (l.tiles[y]?.[x] === AIR && Math.hypot(dx, dy) < r + Math.sin(Math.atan2(dy, dx) * 3 + q.a) * 0.3) { l.tiles[y][x] = FLOOR; l.biomeMap[y][x] = look; land.push([x, y]); } }
         // Updrafts where the two shores are closest.
         let best = 1e9, sx = 0, sy = 0; home.forEach((d, i) => { if (d < 0) return; const x = i % W, y = Math.floor(i / W); if (l.tiles[y][x] !== FLOOR || paved.has(i)) return; const k = Math.hypot(x + 0.5 - ix, y + 0.5 - iy); if (k < best) { best = k; sx = x + 0.5; sy = y + 0.5; } });
-        const a = Math.atan2(sy - iy, sx - ix), nx = ix + Math.cos(a) * (r - 1), ny = iy + Math.sin(a) * (r - 1); l.entities.push({ ...at(sx, sy), type: 'updraft', toX: ix * TILE, toY: iy * TILE, name: q.name, dead: false }, { ...at(nx, ny), type: 'updraft', toX: sx * TILE, toY: sy * TILE, sky: true, name: 'Lanternrest', dead: false }, { ...at(ix, iy), type: 'prize', id: q.id, name: q.name, sky: true, dead: false });
+        const a = Math.atan2(sy - iy, sx - ix), nx = ix + Math.cos(a) * (r - 1), ny = iy + Math.sin(a) * (r - 1); l.entities.push({ ...at(sx, sy), type: 'updraft', toX: ix * TILE, toY: iy * TILE, name: q.name, dead: false }, { ...at(nx, ny), type: 'updraft', toX: sx * TILE, toY: sy * TILE, sky: true, name: 'Lanternrest', dead: false });
+        if (q.id === 'landing') { placeJetty(l, land, ix, iy, at(C, C)); const j = l.entities[l.entities.length - 1], s = l.freeSpot(j.x - Math.cos(j.a) * 95 - Math.sin(j.a) * 62, j.y - Math.sin(j.a) * 95 + Math.cos(j.a) * 62); l.entities.push({ x: s.x, y: s.y, type: 'skipper', sky: true, dead: false }); }
+        else l.entities.push({ ...at(ix, iy), type: q.id === 'gate' ? 'gate' : 'prize', id: q.id, name: q.name, sky: true, dead: false });
         if (q.id === 'meadow') (extra.mounts || []).forEach((m, i) => { const b = a + 1.3 + i * 0.95; l.entities.push({ ...at(ix + Math.cos(b) * (r - 1), iy + Math.sin(b) * (r - 1)), type: 'wild', id: m, tame: true, sky: true, seed: i, dead: false }); });
     }
+    // The post with the ribbons, out where the wind starts.
+    { let best = 1e9, x0 = 0, y0 = 0; home.forEach((d, i) => { if (d < 0) return; const x = i % W, y = Math.floor(i / W), dx = x + 0.5 - C, dy = y + 0.5 - C, off = Math.atan2(Math.sin(Math.atan2(dy, dx) - 2.35), Math.cos(Math.atan2(dy, dx) - 2.35)), k = Math.abs(off) * 14 - Math.hypot(dx, dy); if (l.tiles[y][x] !== FLOOR || paved.has(i) || l.entities.some(e => Math.hypot(e.x - (x + 0.5) * TILE, e.y - (y + 0.5) * TILE) < 100) || l.tiles[y + 1][x] !== FLOOR && l.tiles[y][x + 1] !== FLOOR) return; if (k < best) { best = k; x0 = x; y0 = y; } }); l.entities.push({ ...at(x0 + 0.5, y0 + 0.5), type: 'windpost', R, dead: false }); }
     // Every finished story leaves something standing.
     const full = new Set<number>(); for (const t of new Set(folk.filter(taleDone).map(f => f.trade))) { const k = Object.keys(TALES).indexOf(t); let done = false; for (let r = 6.6; r < 13 && !done; r += 0.7) for (let j = 0; j < 9 && !done; j++) { const a = k / 15 * 6.283 + 0.2 + (j % 2 ? 1 : -1) * j * 0.05, x = Math.floor(C + Math.cos(a) * r), y = Math.floor(C + Math.sin(a) * r), i = y * W + x; let ok = home[i] >= 0; for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) { const n = i + yy * W + xx; if (l.tiles[y + yy][x + xx] !== FLOOR || full.has(n) || (!xx || !yy) && paved.has(n)) ok = false; } if (!ok || l.entities.some(e => Math.hypot(e.x - (x + 0.5) * TILE, e.y - (y + 0.5) * TILE) < 70)) continue; full.add(i); done = true; l.entities.push({ ...at(x + 0.5, y + 0.5), type: 'deco', id: t, name: TALES[t].sight, dead: false }); } }
     (extra.friends || []).forEach((q, i) => { const a = 0.9 + i * 1.3, s = l.freeSpot((C + Math.cos(a) * 5) * TILE, (C + Math.sin(a) * 5) * TILE); l.entities.push({ x: s.x, y: s.y, type: 'folk', name: q.name, rival: q.id, trade: 'friend', color: q.color, seed: 40 + i, who: -1, wait: 1 + i, dead: false }); });
@@ -74,9 +81,9 @@ export function newFaces(g: Game, l: Level) { const have = new Set(people(g).map
 export const people = (g: Game) => g.isSandbox ? g.lentFolk ||= sandboxFolk() : profile.folk;
 const sandboxFolk = (): Folk[] => Array.from({ length: 16 }, (_, i) => ({ story: i > 7 ? 3 : 0, name: FOLK_NAMES[i % FOLK_NAMES.length], trade: FOLK_TRADES[i] || 'dreamer', color: ['#c98a5a', '#7a9ac0', '#b06a8a', '#8ab07a', '#c0a85a', '#8a7ac0'][i % 6], role: i < 5 ? COMPANION_TEMPLATES[i].role : undefined }));
 export function visitTown(g: Game, quiet = false) {
-    if (g.town || g.trial || g.daily || g.custom) return; const folk = people(g), asks = [...active(g), ...waiting(g)].map(f => folk.indexOf(f)), pals = friends(g), beasts = mounts(g), done = folk.filter(taleDone).length, dawn = !g.isSandbox && profile.endings.includes('dawn'), key = `${g.currentDepth}:${folk.length}:${profile.heroes.length}:${asks}:${pals.length}:${beasts.length}:${done}:${dawn}`;
+    if (g.town || g.trial || g.daily || g.custom) return; const folk = people(g), asks = [...active(g), ...waiting(g)].map(f => folk.indexOf(f)), pals = friends(g), beasts = mounts(g), done = folk.filter(taleDone).length, dawn = !g.isSandbox && profile.endings.includes('dawn'), gate = g.isSandbox || charted() > 0, key = `${gate}:${g.currentDepth}:${folk.length}:${profile.heroes.length}:${asks}:${pals.length}:${beasts.length}:${done}:${dawn}`;
     g.town = { home: g.level, x: g.player.x, y: g.player.y };
-    if (g.townKey !== key || !g.townLevel) { g.townKey = key; g.townLevel = seeded(`${g.seed}:town:${key}`, () => buildTown(g.currentDepth, folk, g.isSandbox ? COMPANION_TEMPLATES.map(c => c.role) : profile.heroes, { friends: pals, mounts: beasts, want: asks, dawn })); }
+    if (g.townKey !== key || !g.townLevel) { g.townKey = key; g.townLevel = seeded(`${g.seed}:town:${key}`, () => buildTown(g.currentDepth, folk, g.isSandbox ? COMPANION_TEMPLATES.map(c => c.role) : profile.heroes, { friends: pals, mounts: beasts, want: asks, dawn, gate })); }
     g.floorRules(); g.moveTo(g.townLevel, g.townLevel.spawnX, g.townLevel.spawnY); if (quiet) return;
     const next = nextBuilding(folk.length); audio.play('portal'); g.ui.toast('Lanternrest', 'big', folk.length ? `${folk.length} ${folk.length === 1 ? 'person lives' : 'people live'} here${next ? ` · ${next.name} at ${next.at}` : ''}` : 'An empty island with the fire lit. Send people home to it'); g.log('The wind smells of bread. You are home.'); g.save();
 }
@@ -96,7 +103,7 @@ export function updateTown(g: Game, dt: number) {
         if (e.type !== 'folk') continue; e.moving = false; if (e.sayTimer > 0) e.sayTimer -= dt;
         if (Math.hypot(g.player.x - e.x, g.player.y - e.y) < 80) { e.face = (g.player.x - g.player.y) - (e.x - e.y) > 0 ? 1 : -1; continue; }
         if ((e.wait -= dt) > 0) continue;
-        if (!e.goal) { const a = Math.random() * 6.28, r = 2 + Math.random() * 6; e.goal = g.level.freeSpot((C + Math.cos(a) * r) * TILE, (C + Math.sin(a) * r) * TILE); e.steps = 0; }
+        if (!e.goal) { const a = Math.random() * 6.28, r = g.level.indoors ? 1 + Math.random() * 3 : 2 + Math.random() * 6, [cx, cy] = g.level.indoors ? [14, 13] : [C, C]; e.goal = g.level.freeSpot((cx + Math.cos(a) * r) * TILE, (cy + Math.sin(a) * r) * TILE); e.steps = 0; }
         const dx = e.goal.x - e.x, dy = e.goal.y - e.y, d = Math.hypot(dx, dy); if (d < 12 || (e.steps += dt) > 7) { e.goal = null; e.wait = 1.5 + Math.random() * 5; continue; }
         if (!g.level.move(e, dx / d * 62 * dt, dy / d * 62 * dt, 14)) { e.goal = null; e.wait = 0.4; continue; } e.walk = (e.walk || 0) + dt * 6; e.moving = true; e.face = dx - dy > 0 ? 1 : -1;
     }
@@ -109,6 +116,7 @@ const spend = (g: Game, id: string) => { g.townUsed[id] = g.run.bosses; };
 export function useBuilding(g: Game, e: Entity) {
     const b = BUILDINGS.find(o => o.id === e.id) as Building, later = () => { audio.play('deny'); g.ui.toast('Come back later', '', 'After the next guardian falls'); };
     switch (b.id) {
+        case 'home': enterHome(g); break;
         case 'hearth': g.roster.forEach(c => { if (c.downed) g.revive(c); c.heal(c.maxHp); c.burnTimer = c.poisonTimer = 0; for (const k in c.cooldowns) c.cooldowns[k] = 0; }); g.fx.burst('heal_burst', g.player.x, g.player.y, '#ffd98a', 1); audio.play('heal'); g.ui.toast('Rested', '', 'Everyone is whole again'); g.save(); break;
         case 'stall': { const m = g.level.entities.find(o => o.type === 'npc'); if (m) g.ui.openMerchant(m); break; }
         case 'workshop': g.ui.openWorkbench(e); break;

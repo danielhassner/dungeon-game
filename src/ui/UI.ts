@@ -41,7 +41,14 @@ import { chronicle } from './Chronicle';
 import { drawHero } from '../render/sprites';
 import { $, button, draggable, el, esc, icon, reboot, setClass, setHidden, setHtml, setText, setVar } from './dom';
 import { MapView } from './MapView';
+import { noteFinish } from '../net/gallery';
+import { ratingRow } from './Gallery';
 import { settings } from './Settings';
+import { HomeUI, openGramophone, openMirror } from './Home';
+import { drawFish } from '../render/isles';
+import { ruinById, type Fish } from '../data/isles';
+import { skyLine } from '../engine/skipper';
+import { endLesson, STEPS } from '../engine/lesson';
 import { Touch } from './Touch';
 
 const SLOT_ICON: Record<EquipSlot, string> = { helmet: '🪖', chestplate: '🛡️', leggings: '👖', boots: '🥾', weapon: '⚔️' };
@@ -54,7 +61,7 @@ const EFFECTS: [string, string, string][] = [
 type Tab = 'melee' | 'spell' | 'book' | 'quest';
 
 export class UI {
-    logDirty = true; readonly touch: Touch;
+    logDirty = true; readonly touch: Touch; readonly home: HomeUI;
     private map: MapView;
     private slots: { root: HTMLElement; ico: HTMLElement; cd: HTMLElement; num: HTMLElement; key: HTMLElement; id?: string | null }[] = [];
     private belt: { root: HTMLElement; id: string }[] = [];
@@ -66,7 +73,8 @@ export class UI {
     private hurtLevel = 0; private tick = 0; private partyKey = ''; private bagKey = '';
 
     constructor(private game: Game) {
-        this.map = new MapView(game); this.touch = new Touch(game);
+        this.map = new MapView(game); this.touch = new Touch(game); this.home = new HomeUI(this);
+        $('sky-stop').onclick = () => { game.stopSky(); $('sky-stop').blur(); }; $('home-btn').onclick = () => { $('home-btn').blur(); this.home.open(game); }; $('tip-close').onclick = () => { $('tip').hidden = true; }; $('lesson-skip').onclick = () => { $('lesson-skip').blur(); endLesson(game, true); }; $('decorate-btn').onclick = () => { this.close('game-menu'); this.home.open(game); };
         ['inventory-panel', 'interaction-panel', 'skill-tree-panel', 'map-panel', 'party-panel', 'game-menu'].forEach(id => draggable($(id)));
         document.querySelectorAll<HTMLElement>('[data-close]').forEach(b => b.onclick = () => this.close(b.dataset.close!));
         const bind = (id: string, run: () => void) => { $(id).onclick = () => { $(id).blur(); audio.play('ui'); run(); }; };
@@ -101,16 +109,29 @@ export class UI {
         if (settings.isOpen) { settings.close(); return true; }
         if (board.isOpen) { board.close(); return true; }
         if (chronicle.isOpen) { chronicle.close(); return true; }
+        if (this.home.isOpen) { this.home.close(); return true; }
         let any = false;
         for (const id of UI.WINDOWS) if (this.isOpen(id)) { this.close(id); any = true; }
         return any;
     }
     private static WINDOWS = ['interaction-panel', 'inventory-panel', 'skill-tree-panel', 'map-panel', 'party-panel', 'game-menu'];
-    get anyWindow() { return this.choosing || board.isOpen || settings.isOpen || chronicle.isOpen || !$('confirm-box').hidden || UI.WINDOWS.some(id => this.isOpen(id)); }
+    get anyWindow() { return this.choosing || this.home.isOpen || board.isOpen || settings.isOpen || chronicle.isOpen || !$('confirm-box').hidden || UI.WINDOWS.some(id => this.isOpen(id)); }
     toggleChronicle() { if (chronicle.isOpen) chronicle.close(); else chronicle.open(this.game); }
 
     // ── The bigger windows, in Screens.ts ──────────────────────────────────
     openPaths(d: number, list: Path[], go: (p: Path) => void) { screens.openPaths(this, this.game, d, list, go); }
+    openGramophone(e: Entity) { openGramophone(this, this.game, e); }
+    openMirror(e: Entity) { openMirror(this, this.game, e); }
+    homeButton() { setHidden($('home-btn'), !this.game.level.indoors); setHidden($('decorate-btn'), !this.game.level.indoors); }
+    closeHome() { this.home.close(); }
+    /** What came up on the line. */
+    openCatch(e: Entity, f: Fish, size: string, badge: string, options: { label: string; run: () => void }[]) {
+        const b = this.begin(e, 'choice', f.name), c = el('canvas', 'catch'), col = el('div', 'col'); c.width = 640; c.height = 260; const x = c.getContext('2d')!; const g = x.createLinearGradient(0, 0, 0, 260); g.addColorStop(0, '#1b2450'); g.addColorStop(1, '#4a3f86'); x.fillStyle = g; x.fillRect(0, 0, 640, 260); for (let i = 0; i < 70; i++) { x.fillStyle = `rgba(255,255,255,${0.2 + (i % 5) * 0.14})`; x.fillRect((i * 97) % 640, (i * 61) % 260, 2 + i % 2, 2 + i % 2); } x.translate(320, 138); x.scale(3.1, 3.1); drawFish(x, f, 0.4);
+        b.append(c, el('p', 'catch-size', `<b>${esc(size)}</b>${badge ? `<em>${esc(badge)}</em>` : ''}`), el('p', 'speech', esc(f.line)), col); options.forEach(o => col.append(button(o.label, () => { this.close('interaction-panel'); o.run(); }, 'btn')));
+    }
+    private glim() { const c = $<HTMLCanvasElement>('lesson-glim'), x = c.getContext('2d')!, t = performance.now() / 1000; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, 120, 120); x.translate(60, 60 + Math.sin(t * 2.4) * 5); const g = x.createRadialGradient(0, 0, 6, 0, 0, 58); g.addColorStop(0, '#fff8dc'); g.addColorStop(0.35, 'rgba(255,217,138,.6)'); g.addColorStop(1, 'rgba(255,217,138,0)'); x.fillStyle = g; x.fillRect(-60, -70, 120, 140); for (const s of [-1, 1]) { x.save(); x.rotate(s * (0.5 + Math.sin(t * 20) * 0.3)); x.fillStyle = 'rgba(255,255,255,.85)'; x.beginPath(); x.ellipse(s * 30, -8, 22, 11, 0, 0, 7); x.fill(); x.restore(); } x.fillStyle = '#fff6d0'; x.beginPath(); x.arc(0, 0, 21, 0, 7); x.fill(); x.fillStyle = '#4a3010'; x.beginPath(); x.ellipse(-7, -3, 3, t % 4 < 0.14 ? 0.5 : 3.6, 0, 0, 7); x.ellipse(7, -3, 3, t % 4 < 0.14 ? 0.5 : 3.6, 0, 0, 7); x.fill(); x.strokeStyle = '#4a3010'; x.lineWidth = 2.2; x.beginPath(); x.arc(0, 3, 6, 0.3, 2.8); x.stroke(); }
+    /** A quiet word at the bottom of the screen. */
+    private tipTimer = 0; hint(text: string) { $('tip-text').textContent = text; $('tip').hidden = false; this.tipTimer = Math.max(7, text.length / 11); audio.play('ui', 0.5); }
     openEvolution(p: Player, id: string) { screens.openEvolution(this, this.game, p, id); }
     openWorkbench(e: Entity, back?: () => void) { screens.openWorkbench(this, this.game, e, back); }
     openObservatory(e: Entity) { screens.openObservatory(this, this.game, e); }
@@ -229,7 +250,9 @@ export class UI {
         setText($('stat-ac'), `🛡️ ${p.ac}`); setText($('gold-count'), `🪙 ${g.rich ? '∞' : g.gold.toLocaleString()}`); setText($('stat-sp'), g.skillPoints ? `🌟 ${g.skillPoints} to spend` : '');
         setClass($('skills-toggle'), 'glow', g.skillPoints > 0 && !g.rich); setClass($('hero-plate'), 'low', p.hp / p.maxHp < 0.3);
         const wx = WEATHERS[g.level.weather], sn = seasonOf(g.currentDepth), air = g.level.town || g.trial ? '' : `<span title="${sn.name}: ${esc(sn.desc)}">${sn.icon}</span>${wx ? `<span title="${esc(wx.name)}: ${esc(wx.desc)}">${wx.icon}</span>` : ''}`;
-        setText($('stat-depth'), g.town && !g.trial ? 'Lanternrest' : `Floor ${g.currentDepth} · ${g.trial ? g.trial.hero ? FINALES[g.trial.hero.role].place : g.trial.duel ? 'A friendly duel' : g.trial.last ? 'The First Dark' : g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), air + tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
+        const line = g.race || g.carry ? skyLine(g) : ''; setHidden($('sky-hud'), !line); if (line) { setHtml($('sky-line'), line); setHidden($('sky-stop'), !g.race); } if (this.tipTimer > 0 && !g.isPaused && (this.tipTimer -= dt) <= 0) $('tip').hidden = true;
+        const ls = g.lesson; setHidden($('lesson'), !ls); if (ls) { $('lesson').classList.toggle('small', this.anyWindow); const q = STEPS[ls.step]; setHtml($('lesson-text'), `<b>${ls.step + 1}. ${esc(q.name)}</b><p>${esc(q.say)}</p><div>${q.keys(g).map(([k, w]) => `<span><kbd>${esc(k)}</kbd>${esc(w)}</span>`).join('')}</div>`); this.glim(); setVar($('lesson-bar'), 'width', `${ls.step / STEPS.length * 100}%`); }
+        setText($('stat-depth'), g.level.indoors ? 'Your house' : g.lesson ? 'The First Stair' : g.trial?.ruin ? ruinById(g.trial.ruin).name : g.town && !g.trial ? 'Lanternrest' : `Floor ${g.currentDepth} · ${g.trial ? g.trial.hero ? FINALES[g.trial.hero.role].place : g.trial.duel ? 'A friendly duel' : g.trial.last ? 'The First Dark' : g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), air + tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
         const rc = g.rival?.race, rv = rc && rivalById(g.rival!.id); setHidden($('race'), !rc || !!g.trial || !!g.town); if (rc && rv) { const d = g.currentDepth, span = rc.target - Math.min(d, Math.floor(rc.at), rc.target - 1); setHtml($('race'), `<b>${rv.icon} ${esc(rv.name)}: floor ${Math.floor(rc.at)}</b><i><u style="left:${Math.round((1 - (rc.target - rc.at) / Math.max(1, span)) * 50) * 2}%">${rv.icon}</u></i><small>Race to floor ${rc.target}</small>`); }
         setClass($('party-toggle'), 'glow', g.party.some(chapterDone));
         this.portrait($('portrait'), p);
@@ -448,7 +471,7 @@ export class UI {
         if (!e.inventory!.length) { b.append(el('p', 'hint', 'Empty.')); return; }
         const grid = el('div', 'merchant-grid');
         for (const it of e.inventory!) { const w = el('div', 'ware'); w.append(this.cell(it, '', 'Click to take'), el('div', '', `<b class="r-${it.rarity}">${esc(it.name)}</b><span>${this.statLine(it) || (it.id === 'gold_pile' ? 'Gold' : TYPE_NAME[it.type])}</span>`)); w.onclick = () => { take(it); done(); }; grid.append(w); }
-        const all = button(`Take all (${keyLabel(g.keyBinds.interact)})`, () => { for (const it of [...e.inventory!]) if (!take(it)) break; done(); }, 'btn big'); all.id = 'take-all'; b.append(grid, all);
+        const all = button(this.touch.active ? 'Take all' : `Take all (${keyLabel(g.keyBinds.interact)})`, () => { for (const it of [...e.inventory!]) if (!take(it)) break; done(); }, 'btn big'); all.id = 'take-all'; b.append(grid, all);
     }
 
     openRecruit(e: Entity) {
@@ -527,7 +550,7 @@ export class UI {
 
     // ── The end ────────────────────────────────────────────────────────────
     private end(title: string, text: string, cls: string, actions: HTMLElement[]) {
-        const { run: r, hero, currentDepth } = this.game; this.closeAll(); $('end-title').textContent = title; $('end-text').textContent = text; $('end-screen').className = cls;
+        const { run: r, hero, currentDepth } = this.game; this.closeAll(); document.querySelectorAll('#end-screen > .rate-row').forEach(r => r.remove()); $('end-title').textContent = title; $('end-text').textContent = text; $('end-screen').className = cls;
         $('end-stats').innerHTML = ([['Floor', currentDepth], ['Level', hero.level], ['Kills', r.kills], ['Guardians', r.bosses], ['Gold found', r.gold.toLocaleString()], ['Embers', `🔥 ${r.embers}`], ['Time', this.clock(r.time)]] as const).map(([k, v]) => `<div><b>${v}</b>${k}</div>`).join('');
         $('end-actions').replaceChildren(...actions); $('end-screen').hidden = false;
     }
@@ -538,11 +561,11 @@ export class UI {
         if (this.game.daily) a.push(button('LEADERBOARD', () => board.open(), 'menu-btn primary'));
         if (!this.game.daily) a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn')); a.push(button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a);
     }
-    private floorButtons() { return [button('PLAY AGAIN', () => reboot('floor'), 'menu-btn primary'), button('TO THE DRAWING TABLE', () => reboot('editor'), 'menu-btn'), button('LEAVE', () => reboot('home'), 'menu-btn quiet')]; }
+    private floorButtons() { return [button('PLAY AGAIN', () => reboot('floor'), 'menu-btn primary'), this.game.hung ? button('BACK TO THE GALLERY', () => reboot('gallery'), 'menu-btn') : button('TO THE DRAWING TABLE', () => reboot('editor'), 'menu-btn'), button('LEAVE', () => reboot('home'), 'menu-btn quiet')]; }
     /** The end of a floor somebody drew. Remembers your best time if it is on your shelf. */
     showFloorDone() {
         const g = this.game, f = g.custom!; if (!$('end-screen').hidden) return; g.setPause('victory', true); audio.play('victory'); const s = loadShelf(), code = encode(f), m = s.mine.find(o => o.code === code), t = Math.round(g.run.time), best = m?.best; if (m && (!best || t < best)) { m.best = t; saveShelf(s); }
-        this.end('YOU MADE IT OUT', `“${f.name}” by ${f.author}.${best ? t < best ? ' Your best time yet!' : ` Your best is ${this.clock(best)}.` : ''}`, 'victory', this.floorButtons());
+        this.end('YOU MADE IT OUT', `“${f.name}” by ${f.author}.${best ? t < best ? ' Your best time yet!' : ` Your best is ${this.clock(best)}.` : ''}`, 'victory', this.floorButtons()); if (g.hung) { noteFinish(g.hung, g.run.time); const r = ratingRow(g.hung); if (r) $('end-actions').before(r); }
     }
     showVictory() {
         this.game.setPause('victory', true); const door = this.game.level.entities.some(e => e.type === 'last-door');

@@ -51,9 +51,9 @@ class SettingsPanel {
             i.oninput = () => { s[k] = Number(i.value); Object.assign(audio.settings, { [k]: s[k] }); audio.applySettings(); saveSettings(s); };
             i.onchange = () => { audio.play('coin'); i.blur(); }; row.append(i); box.append(row);
         }
-        for (const [k, label] of [['shake', 'Screen shake'], ['fancy', 'Mist, sky and glow (turn off if it runs slowly)']] as const) {
+        for (const [k, label] of [['shake', 'Screen shake'], ['fancy', 'Mist, sky and glow (turn off if it runs slowly)'], ['tips', 'Tips the first time something comes up']] as const) {
             const row = el('label', 'slider', `<span>${label}</span>`), c = el('input'); c.type = 'checkbox'; c.checked = s[k];
-            c.onchange = () => { s[k] = c.checked; saveSettings(s); if (this.game) { this.game.fx.shakeEnabled = s.shake; this.game.renderer.fancy = s.fancy; } c.blur(); }; row.append(c); box.append(row);
+            c.onchange = () => { s[k] = c.checked; saveSettings(s); if (this.game) { this.game.fx.shakeEnabled = s.shake; this.game.renderer.fancy = s.fancy; this.game.setAdvice(s.tips); } c.blur(); }; row.append(c); box.append(row);
         }
     }
     private draw(msg = 'Click a key to change it.') {

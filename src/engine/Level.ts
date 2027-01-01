@@ -6,7 +6,8 @@ import type { Path } from '../data/paths';
 import { WILD } from '../data/steeds';
 import type { Entity } from './entity';
 import { placePuzzle } from './puzzles';
-import { TILE, clamp, pick, rand } from './iso';
+import { TILE, clamp, pick, rand, tileHash } from './iso';
+import { placeJetty } from './jetty';
 import { rnd, shuffle } from './rng';
 import { rules } from './rules';
 
@@ -33,7 +34,9 @@ export class Level {
     /** Rift arenas are not part of the stairs, and are never saved. */
     trial = false;
     /** Lanternrest: no walls, no monsters, no darkness. */
-    town = false; /** Since the true ending, it is morning there. */ dawn = false;
+    town = false; /** Since the true ending, it is morning there. */ dawn = false; /** Inside your own house. */ indoors = false;
+    /** Ruins: tiles that swap with the sky when a lever is pulled, and bridges that are not there yet. */
+    swaps?: [number, number][]; grows?: Record<string, [number, number][]>;
     /** The way down that led here, and what falls from its sky. */
     path: Path | null = null; weather = 'clear';
     /** Walls that would like to be hit. */
@@ -315,7 +318,7 @@ export class Level {
             const prize = rnd(); if (prize < 0.42) this.entities.push({ ...mid, type: 'wild', id: pick(WILD), sky: true, dead: false });
             else this.entities.push({ ...mid, type: 'chest', isSpecial: true, sky: true, inventory: [goldPile(Math.round((50 + rnd() * 60) * (1 + this.depth * 0.3))), ...getRandomLoot(this.depth + 1, 650 + this.depth * 110, 2, false, 1)], dead: false });
             const far = land.filter(q => Math.hypot(q[0] - near[0], q[1] - near[1]) > 1.9 && Math.hypot(q[0] + 0.5 - cx, q[1] + 0.5 - cy) > 1.1), extra = rnd(), q = far.length ? pick(far) : null; if (q && extra < 0.75) this.entities.push({ ...at(...q), sky: true, dead: false, ...(extra < 0.22 ? { type: 'shrine' } : extra < 0.4 ? { type: 'well', uses: 3 } : extra < 0.55 ? { type: 'fountain' } : { type: 'chest', inventory: [getRandomSpellbook()] }) } as Entity);
-            return;
+            if (tileHash(x0, y0, 61) < 0.62) placeJetty(this, land, cx, cy, a); return;
         }
     }
 

@@ -13,8 +13,8 @@ export const loadSave = (slot: Slot = 'saga') => { const s = read(slotKey(slot))
 export const writeSave = (s: unknown, slot: Slot = 'saga') => write(slotKey(slot), s);
 export const clearSave = (slot: Slot = 'saga') => { try { localStorage.removeItem(slotKey(slot)); } catch { /* storage unavailable */ } };
 
-export interface Settings extends AudioSettings { shake: boolean; /** Bloom, mist and drifting lights. */ fancy: boolean; }
-export const loadSettings = (): Settings => ({ master: 0.7, music: 0.5, sfx: 0.8, shake: true, fancy: true, ...read(SETTINGS) });
+export interface Settings extends AudioSettings { shake: boolean; /** Bloom, mist and drifting lights. */ fancy: boolean; /** Advice, the first time something comes up. */ tips: boolean; }
+export const loadSettings = (): Settings => ({ master: 0.7, music: 0.5, sfx: 0.8, shake: true, fancy: true, tips: true, ...read(SETTINGS) });
 export const saveSettings = (s: Settings) => write(SETTINGS, s);
 
 export interface Records { depth: number; kills: number; victories: number; }

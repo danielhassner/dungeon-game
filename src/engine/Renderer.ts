@@ -1,4 +1,9 @@
 import { drawChild, drawDeco, drawKeepsake, drawKite, drawLamp, drawLastDoor, drawPrize, drawSign, drawSteed, drawUpdraft, SADDLE } from '../render/steeds';
+import { drawAsleep, drawBeacon, drawCourse, drawFishing, drawGate, drawHoard, drawJetty, drawLever, drawSkipper, drawWindpost } from '../render/isles';
+import { drawFurniture, drawRug } from '../render/home';
+import { furnitureById } from '../data/home';
+import { lampsLeft } from './ruins';
+import { skipperMark } from './skipper';
 import { STEEDS } from '../data/steeds';
 import { rivalById } from '../data/rivals';
 import { mark as markOf } from './errands';
@@ -62,7 +67,7 @@ export class Renderer {
         const { ctx: c, game: g } = this, { level, fx } = g;
         this.t += dt; const t = this.t;
         c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-        const biome = Object.keys(BIOME_DB).find(k => BIOME_DB[k] === level.biomeAt(g.player.x, g.player.y)) || 'crypt', fancy = this.fancy, sky = level.dawn ? 'dawn' : biome;
+        const biome = Object.keys(BIOME_DB).find(k => BIOME_DB[k] === level.biomeAt(g.player.x, g.player.y)) || 'crypt', fancy = this.fancy, sky = level.dawn || level.indoors && g.townLevel?.dawn ? 'dawn' : level.indoors ? 'haven' : biome;
         if (fancy) c.clearRect(0, 0, g.width, g.height); else { c.fillStyle = '#050408'; c.fillRect(0, 0, g.width, g.height); }
         const sh = fx.shake, ox = sh ? (Math.random() - 0.5) * sh : 0, oy = sh ? (Math.random() - 0.5) * sh : 0;
         const cx = isoX(g.cam.x, g.cam.y), cy = isoY(g.cam.x, g.cam.y);
@@ -171,7 +176,7 @@ export class Renderer {
                 continue;
             }
             const p = grows[i]; if (p) { const px = isoX(p.x, p.y), py = isoY(p.x, p.y); this.list.push({ d: p.x + p.y, k: 4, x: px, y: py, ref: { p, v } }); if (f === 2 && p.glow && !(dark && p.kind === 'candles')) this.lights.push([px, py - 14, p.r!, p.glow, 0.6]); }
-            c.drawImage(set.floors[floorVariant(x, y)], sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H); if (season) c.drawImage(seasonTile(season, level.weather, x, y), sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H);
+            c.drawImage(set.floors[level.indoors && level.biomeMap[y][x] === 'library' ? floorVariant(x, y) % PLAIN : floorVariant(x, y)], sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H); if (season) c.drawImage(seasonTile(season, level.weather, x, y), sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H);
             // Contact shadow where a wall stands behind this tile.
             const n = back(x, y - 1), w = back(x - 1, y);
             if (n || w) { c.save(); c.translate(sx, sy); this.iso(c); c.fillStyle = 'rgba(0,0,0,0.3)'; if (n) c.fillRect(0, 0, TILE, 15); if (w) c.fillRect(0, 0, 15, TILE); c.restore(); }
@@ -197,7 +202,9 @@ export class Renderer {
             if (e.type === 'spikes') {
                 c.fillStyle = 'rgba(10,8,14,0.75)'; c.fillRect(e.x - 27, e.y - 27, 54, 54); c.strokeStyle = e.phase > 1.6 ? '#c0564a' : '#4a4652'; c.lineWidth = 2; c.strokeRect(e.x - 27, e.y - 27, 54, 54);
                 c.fillStyle = '#000'; for (let i = 0; i < 9; i++) { c.beginPath(); c.arc(e.x - 17 + (i % 3) * 17, e.y - 17 + Math.floor(i / 3) * 17, 4, 0, 7); c.fill(); }
-            } else if (e.type === 'stairs-down') this.stairs(c, e, t);
+            } else if (e.type === 'furniture' && e.flat) { const f = furnitureById(e.id); c.save(); c.translate(e.x, e.y); if (e.flip) c.rotate(Math.PI / 2); drawRug(c, e.id, f.w, f.h); c.restore(); }
+            else if (e.type === 'way-out') { c.fillStyle = '#7a5a34'; c.fillRect(e.x - 27, e.y - 20, 54, 40); c.fillStyle = '#c9a468'; c.fillRect(e.x - 23, e.y - 16, 46, 32); c.fillStyle = '#7a4a2a'; for (let i = 0; i < 4; i++) c.fillRect(e.x - 18 + i * 10, e.y - 10, 5, 20); }
+            else if (e.type === 'stairs-down') this.stairs(c, e, t);
             else if (e.type === 'stairs-up') { for (let i = 0; i < 4; i++) { c.fillStyle = `rgb(${150 + i * 24},${142 + i * 24},${128 + i * 24})`; c.fillRect(e.x - 29 + i * 6, e.y - 29 + i * 6, 58 - i * 12, 58 - i * 12); c.strokeStyle = 'rgba(0,0,0,0.5)'; c.lineWidth = 1.5; c.strokeRect(e.x - 29 + i * 6, e.y - 29 + i * 6, 58 - i * 12, 58 - i * 12); } }
         }
         g.fields.forEach(f => { if (vis(f)) this.field(c, f, t); });
@@ -210,6 +217,8 @@ export class Renderer {
             c.restore(); this.lights.push([isoX(w.x, w.y), isoY(w.x, w.y), w.r * 1.5, '#ff5a3a', 0.6]);
         }
         for (const b of g.fx.bursts) if (b.type === 'fire_crater') { const k = Math.min(1, b.life); c.globalAlpha = k * 0.8; c.fillStyle = '#140a08'; c.beginPath(); c.arc(b.x, b.y, 95, 0, 7); c.fill(); c.globalAlpha = 1; this.lights.push([isoX(b.x, b.y), isoY(b.x, b.y), 210, '#ff6a2a', k]); }
+        // The piece in your hands, and whether it fits there.
+        if (g.ghost) { const q = g.ghost; c.fillStyle = q.ok ? 'rgba(140,255,170,0.35)' : 'rgba(255,110,90,0.4)'; c.strokeStyle = q.ok ? '#b0ffc4' : '#ff8a7a'; c.lineWidth = 3; c.fillRect(q.tx * TILE + 2, q.ty * TILE + 2, q.w * TILE - 4, q.h * TILE - 4); c.strokeRect(q.tx * TILE + 2, q.ty * TILE + 2, q.w * TILE - 4, q.h * TILE - 4); if (q.flat) { const f = furnitureById(q.id); c.save(); c.globalAlpha = 0.85; c.translate((q.tx + q.w / 2) * TILE, (q.ty + q.h / 2) * TILE); if (q.flip) c.rotate(Math.PI / 2); drawRug(c, q.id, f.w, f.h); c.restore(); } }
         // Aim marker under the cursor.
         if (!g.isPaused && !g.isGameOver && !g.ui.touch.active && !g.photo) { const m = g.input.mousePosWorld; c.strokeStyle = 'rgba(255,255,255,0.4)'; c.lineWidth = 2; c.beginPath(); c.arc(m.x, m.y, 11, 0, 7); c.stroke(); }
         c.restore(); c.globalAlpha = 1;
@@ -275,7 +284,17 @@ export class Renderer {
             case 'chest': this.shadow(c, 0, 0, 24); if (e.isCorpse) { if (e.isSpecial) drawChest(c, true, true); else drawCorpse(c); } else drawChest(c, !!e.isSpecial, !!e.opened); if (e.inventory!.length && !e.isCorpse) this.lights.push([x, y - 14, 70, e.isSpecial ? '#d49bff' : '#ffd075', 0.6]); break;
             case 'npc': this.shadow(c, 0, 0, 20); if (g.player.x - g.player.y < e.x - e.y) c.scale(-1, 1); drawMerchant(c, t, !!e.god); this.lights.push([x, y - 22, 150, '#ffd98a', 0.8]); break;
             case 'recruitable_npc': { this.shadow(c, 0, 0, 18); drawHero(c, this.pose(e, t, e.color), { role: e.role, armor: '#7b6248', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#b4b8c0', helm: false }, 0, false, false); this.lights.push([x, y - 20, 110, '#bfe0ff', 0.6]); break; }
-            case 'updraft': drawUpdraft(c, t + e.x); this.lights.push([x, y - 30, 150, '#bfe8ff', 0.8]); break;
+            case 'jetty': drawJetty(c, e.a, t); this.lights.push([x + isoX(Math.cos(e.a), Math.sin(e.a)) * 80, y + isoY(Math.cos(e.a), Math.sin(e.a)) * 80 - 20, 230, '#ffc98a', 0.9]); break;
+            case 'skipper': this.shadow(c, 0, 0, 20); drawSkipper(c, t); this.lights.push([x, y - 30, 130, '#ffe0b0', 0.6]); break;
+            case 'windpost': this.shadow(c, 0, 0, 14); drawWindpost(c, t); this.lights.push([x, y - 60, 170, '#ffe27a', 0.7]); break;
+            case 'gate': drawGate(c, t); this.lights.push([x, y - 30, 220, '#a8dcff', 1]); break;
+            case 'beacon': { const on = e.lit !== undefined; this.shadow(c, 0, 0, 20); drawBeacon(c, t, on ? g.time - e.lit : -1); this.lights.push([x, y - 60, on ? 420 + Math.sin(t * 7) * 10 : 110, on ? '#ffb35a' : '#8fa4ff', on ? 1 : 0.5]); break; }
+            case 'lever': this.shadow(c, 0, 0, 19); drawLever(c, t, !!e.flip); this.lights.push([x, y - 40, 120, e.flip ? '#ffb35a' : '#8fb4ff', 0.7]); break;
+            case 'hoard': { const cold = lampsLeft(g) > 0; drawHoard(c, e.id, t, cold); this.lights.push([x, y - 40, cold ? 130 : 330, '#dfe9ff', cold ? 0.5 : 1]); break; }
+            case 'furniture': { const f = furnitureById(e.id); if (e.flat) break; c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(0, 4, 36, 21, 0, 0, 7); if (f.w < 2) c.fill(); drawFurniture(c, e.id, t, e.flip); if (f.light) this.lights.push([x, y - 46, f.light[1], f.light[0], 0.9]); break; }
+            case 'way-out': { c.lineWidth = 1.6; for (const s of [-1, 1]) { c.save(); c.translate(s * 26, s * 18 + 8); drawLantern(c, t, s + 1); c.restore(); } this.lights.push([x, y - 30, 200, '#ffd98a', 0.8]); break; }
+            case 'glim': { const z = 46 + Math.sin(t * 2.4) * 6; c.globalCompositeOperation = 'lighter'; drawGlow(c, 0, -z, 74, '#ffd98a', 0.9); drawGlow(c, 0, -z, 30, '#ffffff', 1); c.globalCompositeOperation = 'source-over'; for (const s of [-1, 1]) { c.save(); c.translate(0, -z); c.rotate(s * (0.5 + Math.sin(t * 22) * 0.35)); c.fillStyle = 'rgba(255,255,255,0.75)'; c.beginPath(); c.ellipse(s * 15, -5, 13, 6, 0, 0, 7); c.fill(); c.restore(); } c.fillStyle = '#fff6d0'; c.beginPath(); c.arc(0, -z, 11, 0, 7); c.fill(); c.fillStyle = '#4a3010'; c.beginPath(); c.arc(-3.6, -z - 1, 1.7, 0, 7); c.arc(3.6, -z - 1, 1.7, 0, 7); c.fill(); c.strokeStyle = '#4a3010'; c.lineWidth = 1.3; c.beginPath(); c.arc(0, -z + 2, 3.2, 0.3, 2.8); c.stroke(); this.lights.push([x, y - 30, 330, '#ffe0a0', 1]); break; }
+            case 'updraft': if (e.asleep) { drawAsleep(c, t + e.x); break; } drawUpdraft(c, t + e.x); this.lights.push([x, y - 30, 150, '#bfe8ff', 0.8]); break;
             case 'wild': { const q = e.tame ? Math.sin(t * 0.5 + e.seed * 2) : Math.sin(t * 0.4); this.shadow(c, 0, 0, 27); if (q < 0) c.scale(-1, 1); c.scale(1.12, 1.12); drawSteed(c, e.id, t + (e.seed || 0), 0, false); this.lights.push([x, y - 26, 190, STEEDS[e.id].color, 0.9]); break; }
             case 'champion': {
                 const r = e.rival ? rivalById(e.rival) : null, look: HeroLook = r ? { role: '', classId: r.classId, armor: r.armor, weapon: r.weapon, weaponColor: r.weaponColor, helm: false } : { role: e.role || '', armor: '#8a8498', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#dfe4ee', helm: false }, ps = this.pose(e, t, e.color), sw = e.swing > 0, a = Math.atan2(isoY(Math.cos(e.aim || 0), Math.sin(e.aim || 0)), isoX(Math.cos(e.aim || 0), Math.sin(e.aim || 0)));
@@ -507,6 +526,8 @@ export class Renderer {
             else if (e.type === 'keepsake') label(e.name, x, y - 40, '#ffe6c0', 13);
             else if (e.type === 'updraft') { if (e.name && Math.hypot(e.x - g.player.x, e.y - g.player.y) < 330) label(e.name, x, y - 62, '#dff2ff', 12, 0.9); }
             else if (e.type === 'folk') { const mk = level.town && e.who >= 0 ? markOf(g, e) : ''; if (mk) label(mk, x, top - 20 + Math.sin(t * 4) * 3, mk === '?' ? '#8dffb0' : mk === '!' ? '#ffd98a' : '#b9b4c8', mk === '…' ? 20 : 25); if (e.lost) { label(e.name, x, top - 8, '#ffe0b0', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffd98a', 25); } else if (e.name && (e.child || Math.hypot(e.x - g.player.x, e.y - g.player.y) < 230)) label(e.name, x, top - (e.child ? -18 : 4), '#ffe9c8', 12, 0.9); if (e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y); }
+            else if (e.type === 'skipper') { const mk = g.isSandbox ? '' : skipperMark(); label('Captain Merrow', x, y - 80, '#ffe9c8', 13); if (mk) label(mk, x, y - 98 + Math.sin(t * 4) * 3, mk === '?' ? '#8dffb0' : mk === '!' ? '#ffd98a' : '#b9b4c8', 25); }
+            else if (e.type === 'prize' && g.carry?.stops.includes(e.id)) label(`${g.carry.icon} here!`, x, y - 96 + Math.sin(t * 5) * 4, '#ffe27a', 18);
             else if (e.type === 'npc') { label(e.name, x, top - 12, '#ffe9a8', 14); if (g.quest?.completed) label('?', x, top - 29 + Math.sin(t * 4) * 3, '#ffe27a', 27); }
         }
         for (const p of g.roster) if (p !== g.player && level.fogAt(p.x, p.y) === 2) { const x = isoX(p.x, p.y), y = isoY(p.x, p.y) - 80; label(p.name.split(' ')[0], x, y - 5, p.downed ? '#ff8a8a' : '#cfeaff', 13); if (!p.downed) bar(x, y, 40, p.hp / p.maxHp, '#5fe08a', 4); }
@@ -518,6 +539,8 @@ export class Renderer {
             if (p.sayTimer > 0 && p.say && level.fogAt(p.x, p.y) === 2) bubble(p.say, p.sayTimer, x, y);
         }
         for (const f of g.fx.texts) { const k = f.life / f.max, pop = k > 0.82 ? 1 + (k - 0.82) * 3.4 : 1; label(f.text, isoX(f.x, f.y), isoY(f.x, f.y) - f.z, f.color, f.size * pop, Math.min(1, k * 2.4)); }
+        if (g.race) drawCourse(c, g.race, t, g.time, seen); if (g.fishing) drawFishing(c, g.fishing, isoX(g.player.x, g.player.y), isoY(g.player.x, g.player.y), g.player.face, t);
+        if (g.ghost && !g.ghost.flat) { const q = g.ghost; c.save(); c.globalAlpha = q.ok ? 0.9 : 0.55; c.translate(isoX((q.tx + q.w / 2) * TILE, (q.ty + q.h / 2) * TILE), isoY((q.tx + q.w / 2) * TILE, (q.ty + q.h / 2) * TILE)); drawFurniture(c, q.id, t, q.flip); c.restore(); }
         const pr = g.prompt;
         if (pr && !g.isPaused && !g.isGameOver) {
             const x = isoX(pr.x, pr.y), y = isoY(pr.x, pr.y) - 98 + Math.sin(t * 4) * 2, key = g.ui.touch.active ? '☝' : keyLabel(g.keyBinds.interact); c.font = `15px ${FONT}`; const w = c.measureText(pr.label).width + 46;

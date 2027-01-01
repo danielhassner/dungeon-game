@@ -6,6 +6,7 @@ export const STEEDS: Record<string, Steed> = {
     moth: { id: 'moth', name: 'Hush', kind: 'moon moth', color: '#d9b8ff', icon: '🦋', speed: 1.35, air: 1, perk: 'soft', wants: { part: 'silk', n: 2 }, desc: 'Glides for a long time, and falling never hurts.', meet: 'A moth the size of a boat is folded up asleep on the rock. One wing has a tear in it.', yes: 'You mend the wing. It opens both of them, slowly, and the whole island goes silver.' },
     ray: { id: 'ray', name: 'Undertow', kind: 'sky ray', color: '#7fb8ff', icon: '🌊', speed: 1.4, air: 1.6, wants: { part: 'stardust', n: 2 }, desc: 'Born in the sky. Nobody stays up longer.', meet: 'Something wide and quiet circles the rock, and circles again. There are stars on its back, and some of them are missing.', yes: 'You press the stardust into the gaps. It sings one low note that you feel in your teeth.' },
     bee: { id: 'bee', name: 'Honeybell', kind: 'very large bee', color: '#ffd04a', icon: '🐝', speed: 1.4, air: 0.5, perk: 'magnet', desc: 'Gold within sight comes flying to her. She thinks it is pollen.', meet: '', yes: '' },
+    whale: { id: 'whale', name: 'Lull', kind: 'sky whale calf', color: '#8fb0e8', icon: '🐋', speed: 1.3, air: 2.4, perk: 'soft', desc: 'The longest flight there is, and falling never hurts. Sings when it is happy.', meet: '', yes: 'It was waiting for somebody to say that work was over.' },
 };
 /** The ones you can meet on islands, in the order they are likely. */
 export const WILD = ['fox', 'fox', 'stag', 'moth', 'ray'];

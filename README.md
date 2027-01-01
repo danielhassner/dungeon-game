@@ -25,6 +25,8 @@ Then open the address it prints. On Windows you can double-click `Dungeon_Game.b
 | Fellowship, chronicle, photo mode | B, N, P |
 | Pause, menu | Space, Escape |
 
+The first time you play, a small light called Glim offers to teach you all of this. Skip it whenever you like, or tick **Show me how to play** on any new adventure to see it again. The Guide in the Chronicle has the same advice in writing, and short tips appear the first time something comes up (turn them off in Settings).
+
 Every key can be changed under Controls & Settings. On a phone or tablet, on-screen controls appear and aiming is automatic. Controllers work too. A second controller joins as player two on the same screen by pressing View or Share.
 
 ## Good to know
@@ -46,6 +48,10 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 - Rescued travelers move to Lanternrest, a town in the sky that keeps growing between runs. Waystones on floors 1, 4, 7 and so on lead there and back.
 - Townsfolk with a `!` want something. Each has a story in three parts that carries on between runs, and finishing it gives every later run a small gift.
 - Some floors have an island in the sky. Step into an updraft to glide across. Something you can ride may be waiting there, and mounts can glide from any edge.
+- Fish from any jetty: around Lanternrest, and on islands in the dungeon. Press when it bites, then hold and let go to keep the light on the fish. There are 17 kinds, and some only bite in certain lands, seasons or weather.
+- The Wind Post in Lanternrest starts three races through the sky. Your best run flies beside you as a ghost.
+- Captain Merrow, on the far jetty, has a list of jobs. Bottles, races and the list turn up pieces of a map, and every three pieces show the way to a hidden ruin.
+- The house with the blue door is yours. Press M inside to decorate. Furniture and rooms cost embers, and fishing, racing, guardians and endings earn pieces you cannot buy.
 - Another adventurer is on their way down too. Race them, duel them, help them or give them a potion. Do it often enough and they stop being a rival.
 - Beneath floor 12 there is one more door. There are five endings, and the best ones depend on who you brought home. The Chronicle keeps track.
 - When a companion trusts you completely, their story ends in a boss fight of its own.
@@ -58,9 +64,11 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 
 **Shelf & share** turns the floor into a line of text. Anybody can paste it into their own editor, or open `your-address/#floor=CODE`. Codes are checked when they are opened, and a damaged one is refused. Floors you draw never touch your saved adventure or the leaderboard.
 
-## Daily leaderboard
+**The gallery** on the first screen has six floors to start with, and every floor other people hang there. Play one, and rate it once you have finished it. You can hang up to three of your own, and take them down again. It shares whatever the leaderboard below uses.
 
-Without any setup, the board shows only your own runs. To share one, run the small server that comes with the game (Node 20 or newer, nothing to install) somewhere people can reach:
+## Daily leaderboard and gallery
+
+Without any setup, the board shows only your own runs, and the gallery only the floors that come with the game. To share them, run the small server that comes with the game (Node 20 or newer, nothing to install) somewhere people can reach:
 
 ```
 PORT=8787 DATA=./leaderboard.json ORIGIN=https://your-game-site node server/leaderboard.mjs
@@ -72,6 +80,8 @@ Then build the game with its address:
 VITE_LEADERBOARD_URL=https://your-server npm run build
 ```
 
+The same server keeps the gallery. To be able to take a floor down, start it with `ADMIN` set to a secret of at least 12 characters, and send that to `/remove`; the top of the file shows how.
+
 Set `TRUST_PROXY=1` only if the server sits behind a proxy you control. It rejects impossible scores and limits how often each address can post, but the game runs in the player's browser, so a determined cheat can still send a believable fake.
 
 ## Code
@@ -81,7 +91,7 @@ Set `TRUST_PROXY=1` only if the server sits behind a proxy you control. It rejec
 | `src/data` | Items, spells, skills, classes, boons, sets, monsters, stories, achievements. Start here to add content. |
 | `src/engine` | Game loop, combat, AI, level generation, sound, saving, and the renderer |
 | `src/render` | Tiles, characters, monsters, sky and scenery, all drawn in code |
-| `src/net`, `server` | The daily leaderboard, in the game and on a server |
+| `src/net`, `server` | The daily leaderboard and the gallery, in the game and on a server |
 | `src/ui` | HUD, windows, settings, map, touch controls |
 | `public/items` | Item artwork |
 

@@ -1,3 +1,4 @@
+import { JOBS } from './isles';
 import type { Game } from '../engine/Game';
 import type { Profile } from '../engine/profile';
 import { taleDone } from './requests';
@@ -49,7 +50,7 @@ export const ACHIEVEMENTS: Achievement[] = [
     A('glide', '🪁', 'Mind the Gap', 'Glide to an island in the sky.', 5, p => p.stats.glides >= 1),
     A('glides', '🌬️', 'The Wind Knows Your Name', 'Glide 25 times.', 12, p => p.stats.glides >= 25),
     A('mount', '🦊', 'Four Legs Better', 'Make friends with something you can ride.', 10, p => p.mounts.length >= 1),
-    A('mounts', '🐝', 'The Whole Stable', 'Ride all five wild creatures.', 40, p => p.mounts.length >= 5),
+    A('mounts', '🐝', 'The Whole Stable', 'Ride all five wild creatures.', 40, p => p.mounts.filter(m => m !== 'whale').length >= 5),
     A('tale', '📜', 'Small Favours', 'Do something for somebody in Lanternrest.', 5, p => p.stats.tales >= 1),
     A('tales', '🎁', 'Good Neighbour', 'Finish five people’s stories.', 30, p => p.folk.filter(taleDone).length >= 5),
     A('race', '🏁', 'Second Is Just First Loser', 'Win a race against a rival.', 8, p => p.stats.races >= 1),
@@ -57,5 +58,14 @@ export const ACHIEVEMENTS: Achievement[] = [
     A('friend', '🫱', 'Better Than Rivals', 'Turn a rival into a friend.', 20, p => Object.values(p.rivals).some(r => r.friend)),
     A('ending', '🚪', 'One More Door', 'See what is under the last floor.', 20, p => p.endings.length >= 1),
     A('dawn', '🌅', 'Everybody, All at Once', 'See the morning.', 60, p => p.endings.includes('dawn')),
+    A('taught', '✨', 'Glim Is Very Proud', 'Finish or skip the first lesson.', 3, p => p.taught),
+    A('fish', '🎣', 'Nothing Under It', 'Catch a fish out of the sky.', 5, p => p.stats.fish >= 1),
+    A('fishes', '🐟', 'The Whole Log', 'Catch ten kinds of fish.', 25, p => Object.keys(p.sky.fish).length >= 10),
+    A('medal', '🎀', 'Times', 'Win a medal at the Wind Post.', 6, p => Object.values(p.sky.medals).some(m => m > 0)),
+    A('golds', '🥇', 'Do Not Wave Back', 'Gold on all three courses.', 40, p => ['ribbon', 'lantern', 'comet'].every(c => p.sky.medals[c] >= 3)),
+    A('ruin', '🗺️', 'Off the Edge of It', 'Light every lamp in a hidden ruin.', 15, p => p.sky.ruins.length >= 1),
+    A('ruins', '🐋', 'Work Is Over', 'Light all three hidden ruins.', 50, p => p.sky.ruins.length >= 3),
+    A('merrow', '⚓', 'Ship’s Company', 'Finish Captain Merrow’s list.', 30, p => p.sky.job >= JOBS.length),
+    A('home', '🛋️', 'Somewhere to Put the Hat', 'Put ten things in your house.', 15, p => p.home.put.length >= 10),
     A('songs', '🎼', 'A Good Ear', 'Hear 15 different songs.', 10, p => p.songs.length >= 15),
 ];

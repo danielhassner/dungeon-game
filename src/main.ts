@@ -21,6 +21,8 @@ import { PadMenu } from './ui/PadMenu';
 import { settings } from './ui/Settings';
 import { editor } from './ui/Editor';
 import { decode, encode, type Floor } from './engine/floorcode';
+import { gallery } from './ui/Gallery';
+import { notePlay } from './net/gallery';
 
 const { master, music, sfx } = loadSettings();
 audio.settings = { master, music, sfx };
@@ -44,7 +46,7 @@ function drawHome() {
     const d = dailyFor(), best = profile.daily[d.date], going = loadSave('daily')?.daily?.date === d.date;
     $('daily-info').textContent = `${CLASSES[d.classId].name} · ${d.twists.map(t => TWISTS[t].name).join(' + ')}${going ? ' · in progress' : best ? ` · best: floor ${best.floor}` : ''}`;
 }
-const showPicker = (isSandbox: boolean) => { sandbox = isSandbox; $('home-view').hidden = true; $('color-picker-overlay').hidden = false; setColor(CLASSES[classId].color); drawWheel(); drawCreator(); };
+const showPicker = (isSandbox: boolean) => { sandbox = isSandbox; const fresh = !profile.taught && profile.stats.runs < 1; $('lesson-row').hidden = isSandbox; $<HTMLInputElement>('lesson-box').checked = fresh; $<HTMLDetailsElement>('more-choices').open = !fresh || isSandbox; $('home-view').hidden = true; $('color-picker-overlay').hidden = false; setColor(CLASSES[classId].color); drawWheel(); drawCreator(); };
 
 // ── Hero creation ──────────────────────────────────────────────────────────
 function drawCreator() {
@@ -65,9 +67,11 @@ function drawCreator() {
 $('start-btn').onclick = () => { if (loadSave()) confirmBox('Starting a new adventure replaces the saga you have saved.', 'Start over', () => showPicker(false)); else showPicker(false); };
 $('sandbox-btn').onclick = () => showPicker(true);
 // ── Floors people draw ─────────────────────────────────────────────────────
-const playFloor = (custom: Floor, id: string) => { try { sessionStorage.setItem('floor', JSON.stringify([encode(custom), id])); } catch { /* storage unavailable */ } void launch({ custom, classId: id, color: CLASSES[id].color, name: 'The Traveler' }); };
+const playFloor = (custom: Floor, id: string, hung?: string) => { try { sessionStorage.setItem('floor', JSON.stringify([encode(custom), id, hung || null])); } catch { /* storage unavailable */ } if (hung) notePlay(hung); void launch({ custom, hung, classId: id, color: CLASSES[id].color, name: 'The Traveler' }); };
 const openEditor = (code?: string) => { $('home-view').hidden = true; editor.open(playFloor, () => { $('home-view').hidden = false; drawHome(); }, code); };
 $('editor-btn').onclick = () => openEditor();
+const openGallery = (id?: string) => gallery.open((c, k) => playFloor(c.floor, k, c.key), openEditor, drawHome, id);
+$('gallery-btn').onclick = () => openGallery();
 $('load-btn').onclick = () => { const save = loadSave(); if (save) void launch({ save }); };
 $('daily-btn').onclick = () => { const d = dailyFor(), s = loadSave('daily'); if (s?.daily?.date === d.date) void launch({ save: s }); else void launch({ daily: d, color: CLASSES[d.classId].color }); };
 $('sanctum-btn').onclick = () => openSanctum(drawHome);
@@ -78,7 +82,7 @@ $('quit-btn').onclick = () => confirmBox('Abandon your saved saga? It cannot be 
 $('color-back-btn').onclick = () => { $('color-picker-overlay').hidden = true; $('home-view').hidden = false; };
 $('color-confirm-btn').onclick = () => {
     if (!sandbox && !profile.classes.includes(classId)) { if (buyClass(classId)) { audio.play('boon'); drawCreator(); } else audio.play('deny'); return; }
-    void launch({ sandbox, color, classId, difficulty, familiar: profile.familiar, seed: $<HTMLInputElement>('seed-input').value.trim() || undefined, name: $<HTMLInputElement>('hero-name').value.trim() });
+    void launch({ sandbox, lesson: !sandbox && $<HTMLInputElement>('lesson-box').checked, color, classId, difficulty, familiar: profile.familiar, seed: $<HTMLInputElement>('seed-input').value.trim() || undefined, name: $<HTMLInputElement>('hero-name').value.trim() });
 };
 $('hero-name').onkeydown = e => { if (e.key === 'Enter') $('color-confirm-btn').click(); };
 
@@ -135,7 +139,7 @@ setInterval(spawnBat, 2600);
 const pads = new Pads(), padMenu = new PadMenu(); let padTime = 0;
 (function padLoop(t: number) {
     if (game) return; requestAnimationFrame(padLoop); const dt = (t - padTime) / 1000; padTime = t; if (!pads.poll() || !pads.first) return;
-    padMenu.update(pads.first, dt, () => { if (editor.isOpen) editor.close(); else if (board.isOpen) board.close(); else if (chronicle.isOpen) chronicle.close(); else if (settings.isOpen) settings.close(); else if (!$('sanctum-panel').hidden) $('close-sanctum').click(); else if (!$('confirm-box').hidden) $('confirm-box').hidden = true; else if (!$('color-picker-overlay').hidden) $('color-back-btn').click(); });
+    padMenu.update(pads.first, dt, () => { if (editor.isOpen) editor.close(); else if (board.isOpen) board.close(); else if (!$('confirm-box').hidden) $('confirm-box').hidden = true; else if (gallery.isOpen) gallery.close(); else if (chronicle.isOpen) chronicle.close(); else if (settings.isOpen) settings.close(); else if (!$('sanctum-panel').hidden) $('close-sanctum').click(); else if (!$('color-picker-overlay').hidden) $('color-back-btn').click(); });
 })(0);
 
 for (let i = 0; i < 26; i++) { const m = el('i'); m.style.cssText = `left:${Math.random() * 100}%;top:${30 + Math.random() * 70}%;--s:${2 + Math.random() * 4}px;--d:${8 + Math.random() * 12}s;--c:${['#ffd98a', '#b9a4ff', '#8fe4ff', '#ffb3e2'][i % 4]};animation-delay:-${Math.random() * 20}s`; $('motes').append(m); }
@@ -144,6 +148,6 @@ for (let i = 0; i < 26; i++) { const m = el('i'); m.style.cssText = `left:${Math
 drawHome();
 let boot: string | null = null; try { boot = sessionStorage.getItem('boot'); sessionStorage.removeItem('boot'); } catch { /* storage unavailable */ }
 const sent = /^#floor=(.+)$/.exec(location.hash)?.[1]; if (sent) try { history.replaceState(null, '', location.pathname + location.search); } catch { /* not ours to change */ }
-if (boot === 'load') $('load-btn').click(); else if (boot === 'new') showPicker(false); else if (boot === 'editor') openEditor(); else if (boot === 'floor') { let f: Floor | null = null, id = 'warrior'; try { const [c, k] = JSON.parse(sessionStorage.getItem('floor') || '[]'); f = decode(c); if (CLASSES[k]) id = k; } catch { /* nothing to replay */ } if (f) playFloor(f, id); } else if (sent) openEditor(sent);
+if (boot === 'load') $('load-btn').click(); else if (boot === 'new') showPicker(false); else if (boot === 'editor') openEditor(); else if (boot === 'floor') { let f: Floor | null = null, id = 'warrior', hung: string | undefined; try { const [c, k, h] = JSON.parse(sessionStorage.getItem('floor') || '[]'); f = decode(c); if (CLASSES[k]) id = k; if (typeof h === 'string') hung = h; } catch { /* nothing to replay */ } if (f) playFloor(f, id, hung); } else if (boot === 'gallery') { let id: string | undefined; try { id = JSON.parse(sessionStorage.getItem('floor') || '[]')[1]; } catch { /* no matter */ } openGallery(id); } else if (sent) openEditor(sent);
 // The door has a song of its own. It starts with your first click, because browsers insist.
 if (!game) audio.setTheme('title');

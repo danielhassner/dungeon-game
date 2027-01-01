@@ -4,6 +4,7 @@ const B = (id: string, icon: string, name: string, at: number, x: number, y: num
 /** x and y are the tile of the top corner. The front faces the camera. */
 export const BUILDINGS: Building[] = [
     B('hearth', '🔥', 'The Hearth', 0, 25, 25, 2, 2, 'Rest here. Everyone is made whole.'),
+    B('home', '🏠', 'Your House', 0, 30, 15, 3, 2, 'Yours. Nobody is going to tell you where to put the sofa.'),
     B('stall', '🏮', 'Lantern Market', 1, 19, 22, 2, 3, 'A merchant, with better stock than you will find in the dark.'),
     B('workshop', '⚒️', 'The Workshop', 2, 22, 18, 3, 2, 'Craft from monster parts, temper and reforge.'),
     B('garden', '🌿', 'Moon Garden', 4, 28, 18, 3, 2, 'Pick two healing potions after every guardian.'),

@@ -13,16 +13,23 @@ export interface Profile {
     folk: Folk[]; parts: Record<string, number>; heroes: string[]; boardName: string;
     /** Creatures that carry you, other adventurers, endings you have seen, and songs you have heard. */
     mounts: string[]; mount: string | null; rivals: Record<string, Bond>; endings: string[]; songs: string[];
-    stats: { glides: number; tales: number; races: number; duels: number; puzzles: number; secrets: number; crafts: number; evolutions: number; finales: number; kills: number; deepest: number; bosses: number; wins: number; parries: number; dodges: number; reactions: number; ultimates: number; rifts: number; wishes: number; runs: number };
+    /** What you have done between the islands, and how your own house looks. */
+    sky: SkyLog; home: House; /** Small pieces of advice already given, and whether the first lesson is behind you. */ tips: string[]; taught: boolean;
+    stats: { fish: number; rings: number; furnished: number; glides: number; tales: number; races: number; duels: number; puzzles: number; secrets: number; crafts: number; evolutions: number; finales: number; kills: number; deepest: number; bosses: number; wins: number; parries: number; dodges: number; reactions: number; ultimates: number; rifts: number; wishes: number; runs: number };
 }
+/** map: pieces ever found. dry: catches since the last one. job: how far down the skipper's list you are, n: progress, told: whether you have been asked yet. */
+export interface SkyLog { fish: Record<string, { n: number; best: number }>; map: number; dry: number; ruins: string[]; medals: Record<string, number>; times: Record<string, number>; ghosts: Record<string, number[]>; job: number; n: number; told: boolean; }
+/** One piece of furniture standing somewhere: which, in which room, on which tile, and turned or not. */
+export interface Placed { id: string; r: string; x: number; y: number; f?: boolean; }
+export interface House { rooms: string[]; /** How many of each piece you have, standing or not. */ own: Record<string, number>; put: Placed[]; /** Floor and wallpaper by room. */ skin: Record<string, [string, string]>; }
 const KEY = 'dungeon_game_profile';
-const blank = (): Profile => ({ embers: 0, perks: {}, classes: Object.keys(CLASSES).filter(k => !CLASSES[k].cost), familiars: [], familiar: null, achievements: [], bestiary: {}, legends: [], daily: {}, folk: [], parts: {}, heroes: [], boardName: '', mounts: [], mount: null, rivals: {}, endings: [], songs: [], stats: { glides: 0, tales: 0, races: 0, duels: 0, puzzles: 0, secrets: 0, crafts: 0, evolutions: 0, finales: 0, kills: 0, deepest: 0, bosses: 0, wins: 0, parries: 0, dodges: 0, reactions: 0, ultimates: 0, rifts: 0, wishes: 0, runs: 0 } });
+const blank = (): Profile => ({ embers: 0, perks: {}, classes: Object.keys(CLASSES).filter(k => !CLASSES[k].cost), familiars: [], familiar: null, achievements: [], bestiary: {}, legends: [], daily: {}, folk: [], parts: {}, heroes: [], boardName: '', mounts: [], mount: null, rivals: {}, endings: [], songs: [], sky: { fish: {}, map: 0, dry: 0, ruins: [], medals: {}, times: {}, ghosts: {}, job: 0, n: 0, told: false }, home: { rooms: ['hall'], own: {}, put: [], skin: {} }, tips: [], taught: false, stats: { fish: 0, rings: 0, furnished: 0, glides: 0, tales: 0, races: 0, duels: 0, puzzles: 0, secrets: 0, crafts: 0, evolutions: 0, finales: 0, kills: 0, deepest: 0, bosses: 0, wins: 0, parries: 0, dodges: 0, reactions: 0, ultimates: 0, rifts: 0, wishes: 0, runs: 0 } });
 
 function load(): Profile {
     const b = blank();
     try {
         const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!s) return b;
-        return { ...b, ...s, classes: [...new Set([...b.classes, ...(s.classes || [])])], stats: { ...b.stats, ...s.stats } };
+        return { ...b, ...s, classes: [...new Set([...b.classes, ...(s.classes || [])])], sky: { ...b.sky, ...s.sky }, home: { ...b.home, ...s.home }, stats: { ...b.stats, ...s.stats } };
     } catch { return b; }
 }
 export const profile: Profile = load();

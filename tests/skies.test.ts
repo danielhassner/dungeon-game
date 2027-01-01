@@ -35,7 +35,7 @@ describe('islands in the sky', () => {
         expect(seen).toBeGreaterThan(40);
     });
     it('puts every island around Lanternrest within reach', () => {
-        const l = seeded('isles', () => buildTown(4, [], [], { mounts: Object.keys(STEEDS) })), up = l.entities.filter(e => e.type === 'updraft'), ground = walk(l); expect(up).toHaveLength(ISLETS.length * 2); expect(l.entities.filter(e => e.type === 'prize').map(e => e.id).sort()).toEqual(ISLETS.map(i => i.id).sort());
+        const l = seeded('isles', () => buildTown(4, [], [], { mounts: Object.keys(STEEDS), gate: true })), up = l.entities.filter(e => e.type === 'updraft'), ground = walk(l); expect(up).toHaveLength((ISLETS.length + 2) * 2); expect(l.entities.filter(e => e.type === 'prize').map(e => e.id).sort()).toEqual(ISLETS.map(i => i.id).sort());
         for (const e of up) { expect(Math.hypot(e.toX - e.x, e.toY - e.y), e.name).toBeLessThan(GLIDE); const a = ground[at(l, e)] >= 0, b = ground[at(l, { x: e.toX, y: e.toY })] >= 0; expect(a, e.name).not.toBe(b); expect(l.isAir(e.toX, e.toY) || l.isWall(e.toX, e.toY), e.name).toBe(false); }
     });
 });

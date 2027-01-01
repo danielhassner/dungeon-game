@@ -11,11 +11,15 @@ import { DAWN_NEEDS, ENDINGS, HAND_NEEDS } from '../data/endings';
 import { SONGS } from '../data/music';
 import { REGARD, RIVALS } from '../data/rivals';
 import { standing } from '../engine/ending';
+import { COURSES, FISH, MEDALS, PIECES, RUINS } from '../data/isles';
+import { GUIDE } from '../data/guide';
+import { keyLabel, loadBinds } from '../engine/binds';
+import { drawFish } from '../render/isles';
 import { $, button, draggable, el, esc } from './dom';
 
 /** What a monster leaves behind, and which recipes it knows. */
 const craftHtml = (name: string, boss: boolean, n: number) => { const p = PARTS[partOf(name, boss)]; return `<p class="beast-craft"><span title="${esc(p.name)}">${p.icon} ${esc(p.name)}</span>${RECIPES.filter(r => r.beast === name).map(r => `<span class="${n >= r.kills! ? 'ok' : ''}">${n >= r.kills! ? `${r.icon} ${esc(r.name)}` : `❔ ${n}/${r.kills}`}</span>`).join('')}</p>`; };
-type Page = 'bestiary' | 'deeds' | 'sets' | 'legends' | 'rivals' | 'endings' | 'music';
+type Page = 'guide' | 'fish' | 'bestiary' | 'deeds' | 'sets' | 'legends' | 'rivals' | 'endings' | 'music';
 /** What you have seen, done and worn. Opens from the home screen and in the middle of a game. */
 class Chronicle {
     private page: Page = 'bestiary'; private ready = false; private game: Game | null = null;
@@ -27,6 +31,16 @@ class Chronicle {
     close() { if (this.playing) { this.playing = null; audio.setTheme(this.game ? null : 'title', 1); this.game?.updateMood(); } $('chronicle-panel').hidden = true; this.game?.setPause('chronicle', false); }
     private draw() {
         const b = $('chronicle-body'); b.innerHTML = ''; b.scrollTop = 0; document.querySelectorAll<HTMLElement>('#chronicle-tabs button').forEach(t => t.classList.toggle('on', t.dataset.tab === this.page)); this[this.page](b);
+    }
+    private guide(b: HTMLElement) {
+        const k = this.game?.keyBinds || loadBinds(), fill = (t: string) => esc(t).replace(/\{(\w+)\}/g, (_, a) => `<kbd>${esc(keyLabel(k[a]))}</kbd>`); b.append(el('p', 'hint', 'Everything worth knowing, in no hurry. You can also play the first lesson again when you start a new adventure.'));
+        for (const s of GUIDE) { const d = el('details', 'guide', `<summary>${s.icon} ${esc(s.title)}</summary><dl>${s.rows.map(([a, t]) => `<dt>${esc(a)}</dt><dd>${fill(t)}</dd>`).join('')}</dl>`); d.open = s === GUIDE[0]; b.append(d); }
+    }
+    private fish(b: HTMLElement) {
+        const s = profile.sky, n = Object.keys(s.fish).length; b.append(el('p', 'hint', `${n} of ${FISH.length} kinds of fish. Cast from any jetty: around Lanternrest, and on islands in the sky.`)); const g = el('div', 'beasts'); b.append(g);
+        for (const f of FISH) { const q = s.fish[f.id], d = el('div', `beast ${q ? '' : 'unknown'}`), c = el('canvas'); c.width = 180; c.height = 110; const x = c.getContext('2d')!; x.translate(92, 58); x.scale(1.45, 1.45); drawFish(x, f, 0.4); d.append(c, el('div', '', `<b>${q ? esc(f.name) : '???'}</b><small>${q ? `${q.n} caught · biggest ${f.size[1] > 110 && q.best >= 100 ? `${(q.best / 100).toFixed(2)} m` : `${q.best} cm`}` : esc(f.where)}</small>${q ? `<p>${esc(f.line)}</p>` : ''}`)); g.append(d); }
+        b.append(el('h4', '', 'The Wind Post')); const r = el('div', 'deeds'); b.append(r); for (const c of COURSES) { const m = s.medals[c.id] || 0, t = s.times[c.id]; r.append(el('div', `deed ${m ? 'has' : ''}`, `<span>${m ? MEDALS[m] : c.icon}</span><div><b>${esc(c.name)}${t ? ` · ${t.toFixed(1)} s` : ''}</b><small>${esc(c.desc)}</small></div>`)); }
+        b.append(el('h4', '', 'The map')); const k = el('div', 'deeds'); b.append(k); RUINS.forEach((o, i) => { const open = s.map >= (i + 1) * PIECES, lit = s.ruins.includes(o.id), have = Math.max(0, Math.min(PIECES, s.map - i * PIECES)); k.append(el('div', `deed ${lit ? 'has' : open ? 'half' : ''}`, `<span>${open ? o.icon : '🧩'}</span><div><b>${open ? esc(o.name) : `${have} of ${PIECES} pieces`}</b><small>${lit ? `${esc(o.prize)}. ${esc(o.gives)}` : open ? 'Waiting, off the far side of Lanternrest.' : 'Bottles on the line, races won, and Captain Merrow.'}</small></div>`)); });
     }
     private bestiary(b: HTMLElement) {
         const beasts = [...Object.entries(ENEMY_DB).map(([n, d]) => ({ n, look: d.look, color: d.color, size: d.size || 1, note: MONSTER_NOTES[n] || '', boss: false })), ...BOSSES.filter(o => !o.look.startsWith('rival:')).map(o => ({ n: o.name, look: o.look, color: o.color, size: 1.35, note: `${o.title}. ${o.intro}`, boss: true }))], met = beasts.filter(x => profile.bestiary[x.n]).length;

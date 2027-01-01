@@ -6,9 +6,11 @@ import { audio } from './Audio';
 import type { Entity } from './entity';
 import type { Game } from './Game';
 import { clamp, pick, TILE } from './iso';
+import { mayGlide } from './lesson';
 import type { Level } from './Level';
 import type { Player } from './Player';
 import { profile, saveProfile } from './profile';
+import { flyRace } from './races';
 
 /** Riding, and getting across the gaps where there is nothing to ride on. */
 const SPEED = 430;
@@ -21,7 +23,7 @@ export const hasPerk = (p: Player, k: Steed['perk']) => riding(p)?.perk === k;
 
 /** Is there sky within a step or two? */
 export function nearSky(l: Level, x: number, y: number, r = 1.7) { const tx = x / TILE, ty = y / TILE; for (let yy = Math.floor(ty - r); yy <= ty + r; yy++) for (let xx = Math.floor(tx - r); xx <= tx + r; xx++) if (l.inBounds(xx, yy) && l.tiles[yy][xx] === 5) return true; return false; }
-export function airTime(g: Game) { return 1.7 * (!g.isSandbox && !g.daily && gifts(profile).has('glide') ? 1.5 : 1) + (riding(g.player)?.air || 0); }
+export function airTime(g: Game) { return 1.7 * (!g.isSandbox && !g.daily && gifts(profile).has('glide') ? 1.5 : 1) * (!g.isSandbox && !g.daily && profile.sky.ruins.includes('weather') ? 1.5 : 1) + (riding(g.player)?.air || 0); }
 export function takeOff(g: Game, boost = 0, to?: { x: number; y: number }) {
     const p = g.player; if (p.air > 0 || p.downed || p.rootTimer > 0) return; p.launch = { x: p.x, y: p.y }; p.air = p.airMax = Math.max(airTime(g), boost); p.crossed = false; p.drift = to || null; p.dashTimer = 0; p.swingTime = 0;
     audio.play('dash'); audio.play('wish', 0.35); g.fx.burst('shockwave', p.x, p.y, '#e8f6ff', 0.4, { r: 70 }); g.fx.spray(p.x, p.y, '#e8f6ff', 14, 150);
@@ -34,7 +36,8 @@ export function farShore(g: Game, p: Player, a: number) {
 export function dismount(g: Game, p: Player) { if (!p.mounted) return; p.mounted = null; g.fx.spray(p.x, p.y, '#ffe9c0', 10, 130); }
 /** The ride key: get on, get off, or jump if there is an edge. */
 export function rideKey(g: Game) {
-    const p = g.player; if (p.downed || p.air > 0) return; const s = steed(g), edge = nearSky(g.level, p.x, p.y);
+    const p = g.player; if (p.downed || p.air > 0 || g.fishing || g.race) return; const no = g.level.indoors ? 'Not in the house.' : g.trial?.ruin ? 'The air is too still to glide on. Somebody has locked the wind up.' : g.lesson && !mayGlide(g) ? 'Glim shakes. “Not yet! Not yet!”' : ''; if (no) { g.log(no); g.fx.text(p.x, p.y, no, '#cfe0ff', 14, 100); audio.play('deny'); return; }
+    const s = steed(g), edge = nearSky(g.level, p.x, p.y);
     if (p.mounted && !edge) { dismount(g, p); audio.play('ui'); return; }
     if (edge && (p.mounted || !s || g.trial)) { takeOff(g); return; }
     if (!s) { g.log(g.daily ? 'No riding in the daily dungeon. At the edge of the sky, this key opens your glider.' : 'You have nothing to ride yet. Something may be waiting on an island in the sky.'); audio.play('deny'); return; }
@@ -45,6 +48,7 @@ export function rideKey(g: Game) {
 /** Moves through the air: walls still stop you, holes do not. */
 function fly(l: Level, p: Player, dx: number, dy: number) { const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 14)), hit = (x: number, y: number) => l.stops(x - 15, y - 15) || l.stops(x + 15, y - 15) || l.stops(x - 15, y + 15) || l.stops(x + 15, y + 15); for (let i = 0; i < n; i++) { const nx = p.x + dx / n, ny = p.y + dy / n; if (!hit(nx, p.y)) p.x = nx; if (!hit(p.x, ny)) p.y = ny; } }
 export function soar(g: Game, p: Player, dt: number, dir: { x: number; y: number } | null) {
+    if (g.race && p === g.player) { flyRace(g, g.race, p, dt, dir); return; }
     const l = g.level; p.air -= dt; let a = dir ? Math.atan2(dir.y, dir.x) : null, s = SPEED * (1 + p.stats.speed / 200);
     if (a === null && p.drift) { const d = Math.hypot(p.drift.x - p.x, p.drift.y - p.y); if (d > 12) { a = Math.atan2(p.drift.y - p.y, p.drift.x - p.x); s = Math.min(s, d * 6); } }
     if (a !== null) { fly(l, p, Math.cos(a) * s * dt, Math.sin(a) * s * dt); p.face = Math.cos(a) - Math.sin(a) >= 0 ? 1 : -1; } p.moving = a !== null; p.walk += dt * 7;

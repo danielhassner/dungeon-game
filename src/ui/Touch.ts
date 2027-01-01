@@ -6,12 +6,12 @@ import { $, el, setClass } from './dom';
 /** On-screen stick and buttons. They appear the first time the screen is touched, and aiming becomes automatic. */
 export class Touch {
     active = false;
-    private stick: HTMLElement; private knob: HTMLElement; private use: HTMLElement; private pad: HTMLElement; private ride!: HTMLElement;
+    private stick: HTMLElement; private knob: HTMLElement; private use: HTMLElement; private pad: HTMLElement; private ride!: HTMLElement; private hit!: HTMLElement;
     private aim = { x: 1, y: 1 };
     constructor(private game: Game) {
         this.pad = el('div'); this.pad.id = 'touch'; this.stick = el('div', 'stick'); this.knob = el('i'); this.stick.append(this.knob);
         this.use = this.key('Use', 'use', () => { if (!game.ui.confirmLoot()) game.prompt?.run(); });
-        this.pad.append(this.stick, this.use, this.key('Dodge', 'dodge', on => { game.input[on ? 'press' : 'lift'](game.keyBinds.dash); }), this.ride = this.key('Ride', 'ride', on => { if (on) rideKey(game); }), this.key('⚔️', 'hit', on => { game.input.mouse.left = on; }));
+        this.pad.append(this.stick, this.use, this.key('Dodge', 'dodge', on => { game.input[on ? 'press' : 'lift'](game.keyBinds.dash); }), this.ride = this.key('Ride', 'ride', on => { if (on) rideKey(game); }), this.hit = this.key('⚔️', 'hit', on => { game.input.mouse.left = on; if (on) game.input.mouse.clicked = true; }));
         const view = $('game-view'); view.append(this.pad);
         if (matchMedia('(pointer: coarse)').matches) this.enable(); else addEventListener('touchstart', () => this.enable(), { once: true });
         const canvas = game.canvas; let id = -1, ox = 0, oy = 0;
@@ -37,5 +37,5 @@ export class Touch {
         for (const e of foes) { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < min && !e.disguised && level.lineOfSight(p.x, p.y, e.x, e.y)) { min = d; best = e; } }
         return best ? { x: best.x, y: best.y } : { x: p.x + this.aim.x * 180, y: p.y + this.aim.y * 180 };
     }
-    update() { if (!this.active) return; const g = this.game, p = g.player, edge = nearSky(g.level, p.x, p.y); setClass(this.use, 'on', !!g.prompt); setClass(this.ride, 'on', !p.air && (edge || !!p.mounted || !!steed(g) && !g.inFight && !g.trial && !g.custom)); const t = edge && (p.mounted || !steed(g) || g.trial) ? 'Glide' : p.mounted ? 'Get off' : 'Ride'; if (this.ride.textContent !== t) this.ride.textContent = t; }
+    update() { if (!this.active) return; const g = this.game, p = g.player, edge = nearSky(g.level, p.x, p.y); setClass(this.use, 'on', !!g.prompt); setClass(this.hit, 'fish', !!g.fishing); setClass(this.ride, 'on', !p.air && !g.fishing && !g.level.indoors && !g.trial?.ruin && (!g.lesson || g.lesson.step >= 8) && (edge || !!p.mounted || !!steed(g) && !g.inFight && !g.trial && !g.custom)); const t = edge && (p.mounted || !steed(g) || g.trial) ? 'Glide' : p.mounted ? 'Get off' : 'Ride'; if (this.ride.textContent !== t) this.ride.textContent = t; }
 }

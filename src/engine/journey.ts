@@ -36,7 +36,7 @@ export function takeBoon(g: Game, id: string) {
 }
 
 // ── Rift trials ────────────────────────────────────────────────────────────
-export interface Trial { wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; /** Whose last battle this is. */ hero?: Player; half?: boolean; /** A duel with a rival, or what is behind the last door. */ duel?: string; last?: boolean; phase?: number; lamps?: number; }
+export interface Trial { wave: number; waves: number; home: Level; x: number; y: number; secret: boolean; rest: number; done: boolean; /** Whose last battle this is. */ hero?: Player; half?: boolean; /** A duel with a rival, or what is behind the last door. */ duel?: string; last?: boolean; phase?: number; lamps?: number; /** Which of the places on the map this is, and which of its lamps you have lit. */ ruin?: string; lit?: number[]; /** Glim's first stair. */ lesson?: boolean; }
 const REALMS = ['astral', 'garden', 'void', 'frozen', 'magma', 'golden'];
 
 export function openRift(g: Game, e: Entity) {
@@ -55,7 +55,7 @@ export function openFinale(g: Game, c: Player) {
     audio.play('portal'); g.ui.toast(f.place, 'big', `${c.name}’s last page`); c.say = f.arrive; c.sayTimer = 4.2; return true;
 }
 export function updateTrial(g: Game, t: Trial, dt: number) {
-    if (t.last) { updateLast(g, t, dt); return; } if (t.duel) { if (!t.done && !t.wave && (t.rest -= dt) <= 0) { t.wave = 1; g.level.spawnSecretBoss(rivalById(t.duel)!.boss, 1.9); } return; }
+    if (t.ruin) return; if (t.last) { updateLast(g, t, dt); return; } if (t.duel) { if (!t.done && !t.wave && (t.rest -= dt) <= 0) { t.wave = 1; g.level.spawnSecretBoss(rivalById(t.duel)!.boss, 1.9); } return; }
     if (t.hero && !t.half && g.foes[0] && g.foes[0].hp! < g.foes[0].maxHp! * 0.5) { t.half = true; const f = FINALES[t.hero.role]; if (t.hero.downed) g.revive(t.hero); t.hero.say = f.half; t.hero.sayTimer = 4.2; t.hero.ult = 100; t.hero.powerTimer = 10; t.hero.hasteTimer = 10; g.fx.burst('ult', t.hero.x, t.hero.y, f.color, 1.2); audio.play('ult'); g.ui.toast(t.hero.name, 'ult', 'remembers who they are'); }
     if (t.done || g.foes.length) return;
     if ((t.rest -= dt) > 0) return;
