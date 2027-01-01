@@ -1,4 +1,4 @@
-import { BOSSES, ELITES, ENEMY_DB, floorDmg } from '../data/world';
+import { bite, BOSSES, ELITES, ENEMY_DB, floorDmg } from '../data/world';
 import { ROLE_COMBAT } from '../data/companions';
 import { SPELL_DB } from '../data/spells';
 import { audio } from './Audio';
@@ -50,7 +50,8 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
 
     // Nearest member of the party (or summon). Vanguards draw attention to themselves.
     let target: any = null, td = Infinity;
-    for (const f of game.friends) { const d = gap(e, f) * (ROLE_COMBAT[f.role]?.taunt ? 0.55 : 1); if (d < td) { td = d; target = f; } }
+    e.hunts ??= level.depth > 3 && e.boss === undefined && Math.random() < 0.35; // some of them walk straight past your friends to get to you
+    for (const f of game.friends) { const d = gap(e, f) * (ROLE_COMBAT[f.role]?.taunt ? 0.55 : 1) * (e.hunts && f === game.player ? 0.4 : 1); if (d < td) { td = d; target = f; } }
     if (!target) return;
     td = gap(e, target);
 
@@ -64,7 +65,7 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
     if (e.enemyType === 'Treasure Imp') { flee(e, target, td, dt, game); return; }
 
     const def = ENEMY_DB[e.enemyType!] || ENEMY_DB['Skeleton'], el = e.elite ? ELITES[e.elite] : null;
-    const dmg = floorDmg(level.depth) * rules.dmg * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1);
+    const dmg = floorDmg(level.depth) * bite(level.depth) * rules.dmg * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1);
     let spd = def.spd * rules.speed * rules.foeSpeed * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1);
     if (e.rootTimer > 0) spd = 0;
     const sight = level.lineOfSight(e.x, e.y, target.x, target.y), a = to(e, target);

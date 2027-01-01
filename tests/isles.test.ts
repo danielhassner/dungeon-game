@@ -16,6 +16,7 @@ import { layCourse, medalFor } from '../src/engine/races';
 import { seeded } from '../src/engine/rng';
 import { buildRuin } from '../src/engine/ruins';
 import { buildTown } from '../src/engine/town';
+import { LANDS } from '../src/data/ship';
 
 const tile = (e: { x: number; y: number }): [number, number] => [Math.floor(e.x / TILE), Math.floor(e.y / TILE)];
 /** Plays a ruin the slow way: every place you can stand, with the floor either way up, until no more lamps come on. */
@@ -31,7 +32,7 @@ function solve(l: Level, needs: Record<string, number[]>) {
 }
 describe('the places on the map', () => {
     it('can all be solved, and not before every lamp is lit', () => {
-        for (const r of RUINS) for (let n = 0; n < 5; n++) {
+        for (const r of [...RUINS, ...LANDS]) for (let n = 0; n < 5; n++) {
             const l = seeded(`${r.id}${n}`, () => buildRuin(r, 1 + n * 4)), s = solve(l, r.needs); expect(s, r.id).toMatchObject({ lit: s.of, done: true }); expect(s.of).toBeGreaterThan(2); expect(l.isWall(l.spawnX, l.spawnY)).toBe(false); expect(r.foes.every(f => ENEMY_DB[f])).toBe(true); expect(BIOME_DB[r.land]).toBeDefined();
             for (const k of Object.keys(r.needs)) expect(!!l.grows![k] || l.entities.some(e => e.type === 'updraft' && e.key === k), `${r.id} ${k}`).toBe(true); for (const k of Object.keys(l.grows!)) expect(r.needs[k], `${r.id} ${k} never grows`).toBeDefined();
         }

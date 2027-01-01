@@ -43,6 +43,7 @@ import { $, button, draggable, el, esc, icon, reboot, setClass, setHidden, setHt
 import { MapView } from './MapView';
 import { noteFinish } from '../net/gallery';
 import { ratingRow } from './Gallery';
+import { openWriting, verdictRow } from './Letters';
 import { settings } from './Settings';
 import { HomeUI, openGramophone, openMirror } from './Home';
 import { drawFish } from '../render/isles';
@@ -70,7 +71,7 @@ export class UI {
     private tab: Tab = 'melee';
     private picked: { kind: 'spell' | 'melee'; id: string } | null = null;
     private sel = -1;
-    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | 'sky' | 'kitchen' | 'petting' | null = null;
+    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | 'sky' | 'kitchen' | 'petting' | 'writing' | null = null;
     private hurtLevel = 0; private tick = 0; private partyKey = ''; private bagKey = '';
 
     constructor(private game: Game) {
@@ -82,7 +83,7 @@ export class UI {
         bind('inventory-toggle', () => this.toggleInventory()); bind('skills-toggle', () => this.toggleSkills()); bind('map-toggle', () => this.toggleMap()); bind('menu-toggle', () => this.toggleMenu()); bind('party-toggle', () => this.toggleParty()); bind('chronicle-toggle', () => this.toggleChronicle());
         $('ult').onclick = () => { if (!game.isPaused && !game.isGameOver) castUltimate(game, game.player, game.input.mousePosWorld); };
         $('ult').onmouseenter = e => { const u = ultimateOf(game.player); this.tip(`<div class="tt-card"><h4>${u.icon} ${esc(u.name)}</h4><p class="tt-stat">Ultimate · ${Math.floor(game.player.ult)}% charged</p><p class="tt-desc">${esc(u.desc)}</p><p class="tt-note">Fills as you fight, dodge and parry.</p></div>`, e); }; $('ult').onmouseleave = () => this.hideTooltip();
-        bind('photo-save', () => this.savePhoto()); bind('photo-exit', () => game.togglePhoto()); bind('photo-btn', () => { this.closeAll(); game.togglePhoto(); });
+        bind('photo-save', () => this.savePhoto()); bind('photo-exit', () => game.togglePhoto()); bind('letter-btn', () => { this.closeAll(); openWriting(game); }); bind('photo-btn', () => { this.closeAll(); game.togglePhoto(); });
         bind('resume-btn', () => this.close('game-menu')); bind('game-controls-btn', () => settings.open(game));
         bind('save-btn', () => { const ok = game.save(); this.toast(ok ? 'Game saved' : game.isSandbox ? 'Sandbox runs are not saved' : 'Could not save'); });
         bind('main-menu-btn', () => { game.save(); reboot('home'); });
@@ -561,7 +562,7 @@ export class UI {
         const s = this.game.isSandbox || this.game.daily ? null : loadSave(), a: HTMLElement[] = [];
         if (s) a.push(button(`RETURN TO FLOOR ${s.currentDepth}`, () => reboot('load'), 'menu-btn primary'));
         if (this.game.daily) a.push(button('LEADERBOARD', () => board.open(), 'menu-btn primary'));
-        if (!this.game.daily) a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn')); a.push(button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a);
+        if (!this.game.daily) a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn')); a.push(button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a); const q = verdictRow(this.game, false); if (q) $('end-actions').before(q);
     }
     private floorButtons() { return [button('PLAY AGAIN', () => reboot('floor'), 'menu-btn primary'), this.game.hung ? button('BACK TO THE GALLERY', () => reboot('gallery'), 'menu-btn') : button('TO THE DRAWING TABLE', () => reboot('editor'), 'menu-btn'), button('LEAVE', () => reboot('home'), 'menu-btn quiet')]; }
     /** The end of a floor somebody drew. Remembers your best time if it is on your shelf. */
@@ -571,6 +572,6 @@ export class UI {
     }
     showVictory() {
         this.game.setPause('victory', true); const door = this.game.level.entities.some(e => e.type === 'last-door');
-        this.end('THE DUNGEON IS BROKEN', door ? 'The last guardian has fallen. Where it stood there is a small door that was not there before, and somebody behind it is crying.' : 'The last guardian has fallen, but the stairs keep going down...', 'victory', [button(door ? 'GO AND LOOK' : 'DESCEND FURTHER', () => { $('end-screen').hidden = true; this.game.setPause('victory', false); }, 'menu-btn primary'), button('SAVE & REST', () => { this.game.save(); reboot('home'); }, 'menu-btn quiet')]);
+        this.end('THE DUNGEON IS BROKEN', door ? 'The last guardian has fallen. Where it stood there is a small door that was not there before, and somebody behind it is crying.' : 'The last guardian has fallen, but the stairs keep going down...', 'victory', [button(door ? 'GO AND LOOK' : 'DESCEND FURTHER', () => { $('end-screen').hidden = true; this.game.setPause('victory', false); }, 'menu-btn primary'), button('SAVE & REST', () => { this.game.save(); reboot('home'); }, 'menu-btn quiet')]); const q = verdictRow(this.game, true); if (q) $('end-actions').before(q);
     }
 }

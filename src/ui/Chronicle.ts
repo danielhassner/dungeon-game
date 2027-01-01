@@ -13,13 +13,20 @@ import { REGARD, RIVALS } from '../data/rivals';
 import { standing } from '../engine/ending';
 import { COURSES, FISH, MEDALS, PIECES, RUINS } from '../data/isles';
 import { GUIDE } from '../data/guide';
+import { DISHES } from '../data/cooking';
+import { FESTIVALS } from '../data/festivals';
+import { GIANTS } from '../data/giants';
+import { PAINTINGS } from '../data/paintings';
+import { PETS, STAGE_NAME, stageOf } from '../data/pets';
+import { LANDS } from '../data/ship';
+import { postPage } from './Letters';
 import { keyLabel, loadBinds } from '../engine/binds';
 import { drawFish } from '../render/isles';
 import { $, button, draggable, el, esc } from './dom';
 
 /** What a monster leaves behind, and which recipes it knows. */
 const craftHtml = (name: string, boss: boolean, n: number) => { const p = PARTS[partOf(name, boss)]; return `<p class="beast-craft"><span title="${esc(p.name)}">${p.icon} ${esc(p.name)}</span>${RECIPES.filter(r => r.beast === name).map(r => `<span class="${n >= r.kills! ? 'ok' : ''}">${n >= r.kills! ? `${r.icon} ${esc(r.name)}` : `❔ ${n}/${r.kills}`}</span>`).join('')}</p>`; };
-type Page = 'guide' | 'fish' | 'bestiary' | 'deeds' | 'sets' | 'legends' | 'rivals' | 'endings' | 'music';
+type Page = 'guide' | 'fish' | 'bestiary' | 'deeds' | 'sets' | 'legends' | 'rivals' | 'endings' | 'music' | 'beyond' | 'post';
 /** What you have seen, done and worn. Opens from the home screen and in the middle of a game. */
 class Chronicle {
     private page: Page = 'bestiary'; private ready = false; private game: Game | null = null;
@@ -65,6 +72,14 @@ class Chronicle {
     private endings(b: HTMLElement) {
         const s = standing(this.game), need = (ok: boolean, t: string) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '·'} ${t}</span>`; b.append(el('p', 'hint', 'Beneath the twelfth floor there is one more door. What happens behind it depends on who you have brought home.')); const g = el('div', 'endings'); b.append(g);
         for (const e of Object.values(ENDINGS)) { const has = profile.endings.includes(e.id), d = el('div', `ending ${has ? 'has' : ''}`, `<span>${has ? e.icon : '❔'}</span><div><b>${has ? esc(e.name) : 'Not seen yet'}</b><small>${esc(e.hint)}</small>${e.id === 'dawn' ? `<p class="needs">${need(s.folk >= DAWN_NEEDS.folk, `${Math.min(s.folk, DAWN_NEEDS.folk)} of ${DAWN_NEEDS.folk} people home`)}${need(s.heroes.length >= DAWN_NEEDS.heroes, 'One companion’s story finished')}${need(s.friends >= DAWN_NEEDS.friends, 'One rival who became a friend')}</p>` : e.id === 'light' ? `<p class="needs">${need(s.hand, `${Math.min(s.folk, HAND_NEEDS)} of ${HAND_NEEDS} people home`)}</p>` : ''}</div>`); d.style.setProperty('--c', e.color); g.append(d); }
+    }
+    private post(b: HTMLElement) { postPage(b); }
+    private beyond(b: HTMLElement) {
+        const part = (title: string, note: string) => { b.append(el('h4', '', title)); if (note) b.append(el('p', 'hint', note)); const g = el('div', 'deeds'); b.append(g); return (has: boolean, icon: string, name: string, text: string) => g.append(el('div', `deed ${has ? 'has' : ''}`, `<span>${has ? icon : '❔'}</span><div><b>${esc(has ? name : 'Not yet')}</b><small>${esc(text)}</small></div>`)); }, p = profile;
+        b.append(el('p', 'hint', 'Everything Lanternrest keeps for you from one adventure to the next.')); const s = p.ship, ship = part('The ship', s.stage >= 3 ? `${s.name}. Best voyage: ${s.best} lanterns.` : s.stage ? `${s.name} is being built. ${s.stage} of 3 parts are in.` : 'There is a dock at Lanternrest, and no ship at it.'); for (const l of LANDS) ship(s.lands.includes(l.id), l.icon, l.name, s.lands.includes(l.id) ? `${l.prize}. ${l.gives}` : 'Somewhere past the edge of the map');
+        const giants = part('Giants', 'A rope, from floor five onwards. Every third floor.'); for (const g of GIANTS) giants(p.giants.includes(g.id), '🤍', g.name, p.giants.includes(g.id) ? g.title : 'Something very large is asleep'); const art = part('Paintings you have been inside', 'You need an easel in your house.'); for (const a of PAINTINGS) art(p.canvases.includes(a.id), a.icon, a.name, p.canvases.includes(a.id) ? 'Finished' : 'Nobody has looked at this one for long enough');
+        const fest = part('Festivals', 'One for each season, in the square.'); for (const f of Object.values(FESTIVALS)) { const m = p.fests[f.id] || 0; fest(m > 0, m ? MEDALS[m] : f.icon, f.name, f.game); } const nest = part('Creatures', `${p.nest.pets.length} hatched. Eggs turn up in quiet corners, and a nest in your house keeps them warm.`); for (const k of PETS) { const o = p.nest.pets.find(q => q.kind === k.id); nest(!!o, k.icon, o ? `${o.name} the ${k.name}` : k.name, o ? `${STAGE_NAME[stageOf(o.love)]}. ${k.gives} when grown` : 'Still in its egg, somewhere'); }
+        const food = part('Dishes', `${p.kitchen.recipes.length} of ${DISHES.length} cooked. Best evening at the café: ${p.kitchen.best} served.`); for (const d of DISHES) food(p.kitchen.recipes.includes(d.id), d.icon, d.name, p.kitchen.recipes.includes(d.id) ? d.gives : 'Three things in a pot. Which three?');
     }
     private playing: string | null = null;
     private music(b: HTMLElement) {

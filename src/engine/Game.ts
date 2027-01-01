@@ -1,6 +1,8 @@
 import * as kitchen from './kitchen';
 import * as pets from './pets';
 import { tieRope } from './giant';
+import { deliver, postman } from './letters';
+import { openWriting } from '../ui/Letters';
 import { COMPANION_NAMES, COMPANION_TEMPLATES } from '../data/companions';
 import { getRandomLoot, getRandomSpellbook, goldPile, ITEM_POOL, legendaryDrop, lootMood } from '../data/items';
 import { QUEST_POOL } from '../data/quests';
@@ -161,7 +163,7 @@ export class Game {
             }
         }
         this.cam = { x: this.player.x, y: this.player.y };
-        this.refreshLists(); this.updateMood(); this.pet = journey.newPet(this.hero); this.buddy = pets.newBuddy(this); kitchen.reseason(this);
+        postman(this); this.refreshLists(); this.updateMood(); this.pet = journey.newPet(this.hero); this.buddy = pets.newBuddy(this); kitchen.reseason(this);
         this.level.updateFog(this.player.x, this.player.y);
         // Once somebody lives in Lanternrest, that is where you wake up.
         if (opts.save?.town) { [this.player.x, this.player.y] = opts.save.town; haven.visitTown(this, true); } else if (!opts.save && !this.daily && !this.isSandbox && !this.lesson && profile.folk.length) haven.visitTown(this);
@@ -193,6 +195,7 @@ export class Game {
             else if (e.code === k.skills) this.ui.toggleSkills();
             else if (e.code === k.party) this.ui.toggleParty();
             else if (e.code === k.chronicle) this.ui.toggleChronicle();
+            else if (e.code === k.letter && !this.isPaused) openWriting(this);
             else if (e.code === k.photo) this.togglePhoto();
             else if (e.code === k.pause) this.setPause('manual', !this.pauses.has('manual'));
             else if (this.ui.tryBindKey(e.code)) return;
@@ -355,6 +358,7 @@ export class Game {
 
     // ── Damage: every hit in the game goes through these two functions ──────
     damageEnemy(e: Entity, dmg: number, o: HitOptions = {}) {
+        if (o.by && o.by !== this.player && o.by !== this.second && this.party.includes(o.by as Player)) dmg *= 1.9; // they used to be little more than somebody else to hit
         if (e.dead || !(dmg > 0)) return;
         if (e.type === 'barrel') { this.breakBarrel(e); return; }
         if (e.type !== 'enemy' && !o.dot) return;
@@ -816,8 +820,9 @@ export class Game {
             const way = path || pathsTo(this.seed, d)[0];
             this.levels.set(d, seeded(`${this.seed}:${d}:${way.kind}:${way.biome}`, () => { const omen = this.isSandbox ? null : journey.rollOmen(d); this.floorRules(d, { path: way, weather: way.weather }, omen); const l = new Level(d, { sandbox: this.isSandbox, companion: () => this.rollCompanion(), path: way }); l.omen = omen; return l; }));
             if (!this.daily) { const l = this.levels.get(d)!; haven.placeWaystone(l); rivals.placeRival(this, l); errands.placeKeepsake(this, l); haven.newFaces(this, l); pets.layEgg(this, l); kitchen.sow(this, l); tieRope(this, l); }
+            deliver(this, this.levels.get(d)!);
             // The dungeon notices when you bring friends.
-            const n = this.party.length; if (n) for (const e of this.levels.get(d)!.entities) if (e.type === 'enemy') { const k = 1 + n * (e.boss !== undefined ? 0.24 : 0.16); e.hp = Math.round(e.hp! * k); e.maxHp = Math.round(e.maxHp! * k); }
+            const n = this.party.length; if (n) for (const e of this.levels.get(d)!.entities) if (e.type === 'enemy') { const k = 1 + n * (e.boss !== undefined ? 0.24 : 0.3); e.hp = Math.round(e.hp! * k); e.maxHp = Math.round(e.maxHp! * k); }
         }
         const level = this.level = this.levels.get(d)!;
         if (this.isSandbox && d === 1) { level.spawnGodMerchant(); ending.placeDoor(this, level); }

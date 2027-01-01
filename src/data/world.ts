@@ -94,9 +94,9 @@ export const FINAL_DEPTH = 12;
 /** One guardian every third floor. After the last, they return stronger. */
 export const BOSSES: BossDef[] = [
     { name: 'Morvath', title: 'The Bone Tyrant', look: 'skeleton', color: '#f5ead0', hp: 9, dmg: 1.7, spd: 150, size: 2.3, minion: 'Skeleton', biome: 'crypt', attacks: ['slam', 'charge', 'summon'], intro: '“Another set of bones for my throne.”' },
-    { name: 'Ignarok', title: 'The Molten Colossus', look: 'golem', color: '#ff6a2a', hp: 11, dmg: 1.9, spd: 115, size: 2.4, minion: 'Fire Elemental', biome: 'magma', attacks: ['slam', 'rain', 'nova'], intro: '“BURN. BURN. BURN.”' },
-    { name: 'Vael\'Zhur', title: 'The Hollow Archlich', look: 'lich', color: '#b98bff', hp: 11, dmg: 1.7, spd: 150, size: 2.1, minion: 'Animated Tome', biome: 'library', attacks: ['spiral', 'blink', 'summon', 'nova'], intro: '“I have read your ending, little one.”' },
-    { name: 'Xul\'thaen', title: 'Sovereign of the Void', look: 'reaver', color: '#8a3cff', hp: 15, dmg: 2, spd: 190, size: 2.4, minion: 'Void Reaver', biome: 'void', attacks: ['blink', 'spiral', 'charge', 'rain', 'nova'], intro: '“The dungeon was never forbidden. It was a warning.”' },
+    { name: 'Ignarok', title: 'The Molten Colossus', look: 'golem', color: '#ff6a2a', hp: 11, dmg: 1.75, spd: 115, size: 2.4, minion: 'Fire Elemental', biome: 'magma', attacks: ['slam', 'rain', 'nova'], intro: '“BURN. BURN. BURN.”' },
+    { name: 'Vael\'Zhur', title: 'The Hollow Archlich', look: 'lich', color: '#b98bff', hp: 11, dmg: 1.45, spd: 150, size: 2.1, minion: 'Animated Tome', biome: 'library', attacks: ['spiral', 'blink', 'summon', 'nova'], intro: '“I have read your ending, little one.”' },
+    { name: 'Xul\'thaen', title: 'Sovereign of the Void', look: 'reaver', color: '#8a3cff', hp: 15, dmg: 1.85, spd: 190, size: 2.4, minion: 'Void Reaver', biome: 'void', attacks: ['blink', 'spiral', 'charge', 'rain', 'nova'], intro: '“The dungeon was never forbidden. It was a warning.”' },
     { name: 'Aurelith', title: 'The Star Dragon', look: 'dragon', color: '#7fb4ff', hp: 16, dmg: 2, spd: 165, size: 2.2, minion: 'Star Jelly', biome: 'astral', attacks: ['breath', 'charge', 'rain', 'nova', 'breath'], intro: '“I ate the last sky. Yours looks delicious.”' },
     { name: 'Oneiros', title: 'The Dreaming Eye', look: 'eye', color: '#ff8ae0', hp: 12, dmg: 1.8, spd: 105, size: 2.2, minion: 'Dream Moth', biome: 'garden', attacks: ['gaze', 'spiral', 'blink', 'nova', 'gaze'], intro: '“You are the dream it was having.”' },
     // The five that only one companion can lead you to.
@@ -128,5 +128,10 @@ export const ELITES: Record<string, EliteDef> = {
     volatile: { name: 'Volatile', color: '#ffa132', hp: 1.6, dmg: 1.1, spd: 1.1 },
 };
 
-export const floorHp = (d: number) => 55 + d * 44 + d * d * 11;
-export const floorDmg = (d: number) => 7 + d * 3.6 + d * d * 0.6;
+export const floorHp = (d: number) => 50 + d * 58 + d * d * 10;
+export const floorDmg = (d: number) => 7.5 + d * 5 + d * d * 0.5;
+/** The first two guardians used to fall over before they had finished introducing themselves. */
+/** By the fourth floor you have armor and company, so everything that is not a guardian bites harder. */
+export const bite = (d: number) => 1 + Math.min(0.6, Math.max(0, d - 3) * 0.14);
+export const tough = (d: number) => 1 + Math.min(0.4, Math.max(0, d - 3) * 0.1);
+export const guardianHp = (d: number) => d === BOSS_EVERY ? 1.5 : d === BOSS_EVERY * 2 ? 1.2 : 1;

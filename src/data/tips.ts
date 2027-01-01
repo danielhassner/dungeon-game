@@ -32,6 +32,10 @@ export const TIPS: Tip[] = [
     T('orders', g => g.party.length > 0 && g.inFight, g => `You can tell companions to hold with ${how(g, 'hold')}, or to attack what you point at with ${how(g, 'focus')}.`),
     T('down', g => g.roster.some(c => c.downed), () => 'Someone is down. Stand next to them to help them up. You only lose when everybody has fallen.'),
     T('full', g => !g.player.inventory.includes(null), () => 'Your bag is full. Sell things to a merchant, or break them into parts at a workbench.'),
+    T('nest', g => profile.nest.eggs.length > 0 && !g.inFight, () => 'You are carrying an egg. Put a nest in your house in Lanternrest. It warms up each time you reach a new floor.'),
+    T('rope', g => below(g) && g.level.entities.some(e => !e.dead && e.look === 'rope' && g.level.fogAt(e.x, e.y) === 2 && Math.hypot(e.x - g.player.x, e.y - g.player.y) < 420), () => 'That is not a floor. It is breathing. Climb up, hold on when it shakes, and pull out the spears. It only wants them gone.'),
+    T('letter', g => below(g) && g.level.entities.some(e => !e.dead && e.look === 'letter' && !e.tame && g.level.fogAt(e.x, e.y) === 2 && Math.hypot(e.x - g.player.x, e.y - g.player.y) < 300), g => `Somebody left a letter. Read it, and leave one of your own with ${how(g, 'letter')}.`),
+    T('dock', g => !!g.town && !g.level.indoors && g.level.entities.some(e => e.look === 'dock' && Math.hypot(e.x - g.player.x, e.y - g.player.y) < 420), () => 'An empty dock. Light the lamps in the hidden ruins and there will be something to tie to it.'),
     T('parts', g => Object.values(g.parts).reduce((a, b) => a + b, 0) >= 8 && !g.inFight, () => 'You are carrying monster parts. A forge or the workshop in town can turn them into something.'),
     T('depth', g => below(g) && g.currentDepth === 2 && g.time > 10, () => 'From here on you choose your way down. Skulls are danger, and stars are treasure.'),
 ];

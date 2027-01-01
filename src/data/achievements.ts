@@ -1,3 +1,9 @@
+import { DISHES } from './cooking';
+import { FESTIVALS } from './festivals';
+import { GIANTS } from './giants';
+import { PAINTINGS } from './paintings';
+import { stageOf } from './pets';
+import { LANDS } from './ship';
 import { JOBS } from './isles';
 import type { Game } from '../engine/Game';
 import type { Profile } from '../engine/profile';
@@ -67,5 +73,20 @@ export const ACHIEVEMENTS: Achievement[] = [
     A('ruins', '🐋', 'Work Is Over', 'Light all three hidden ruins.', 50, p => p.sky.ruins.length >= 3),
     A('merrow', '⚓', 'Ship’s Company', 'Finish Captain Merrow’s list.', 30, p => p.sky.job >= JOBS.length),
     A('home', '🛋️', 'Somewhere to Put the Hat', 'Put ten things in your house.', 15, p => p.home.put.length >= 10),
+    A('meal', '🍲', 'There Is Always Enough', 'Cook a meal.', 5, p => p.stats.meals >= 1),
+    A('meals', '📖', 'The Whole Menu', 'Cook every dish there is.', 40, p => p.kitchen.recipes.length >= DISHES.length),
+    A('served', '☕', 'Table Three', 'Serve 25 people at the café.', 15, p => p.stats.served >= 25),
+    A('hatch', '🥚', 'It Is Looking at You', 'Hatch an egg.', 10, p => p.stats.hatched >= 1),
+    A('grown', '🐾', 'Too Big for the Nest', 'Raise a pet until it is grown.', 20, p => p.nest.pets.some(k => stageOf(k.love) >= 2)),
+    A('fest', '🎏', 'Nobody Goes to Bed', 'Win a medal at a festival.', 6, p => Object.values(p.fests).some(m => m > 0)),
+    A('fests', '🎆', 'A Year in Lanternrest', 'Gold at all four festivals.', 40, p => Object.keys(FESTIVALS).every(f => p.fests[f] >= 3)),
+    A('paint', '🖼️', 'Mind the Wet Bits', 'Finish a painting from the inside.', 10, p => p.canvases.length >= 1),
+    A('paints', '🎨', 'Well Hung', 'Finish all four paintings.', 40, p => p.canvases.length >= PAINTINGS.length),
+    A('giant', '🤍', 'It Was Only Sore', 'Free a giant.', 20, p => p.giants.length >= 1),
+    A('giants', '🐢', 'Three Very Large Friends', 'Free all three giants.', 60, p => p.giants.length >= GIANTS.length),
+    A('ship', '⛵', 'Nothing Under the Keel', 'Finish building your ship.', 25, p => p.ship.stage >= 3),
+    A('lands', '🧭', 'Past the Edge of It', 'Light every lamp in all four far lands.', 60, p => p.ship.lands.length >= LANDS.length),
+    A('letter', '✉️', 'To Whom It May Concern', 'Read or leave a letter.', 4, p => p.stats.letters >= 1),
     A('songs', '🎼', 'A Good Ear', 'Hear 15 different songs.', 10, p => p.songs.length >= 15),
+    A('allsongs', '🎻', 'Every Note of It', 'Hear 35 different songs.', 30, p => p.songs.length >= 35),
 ];

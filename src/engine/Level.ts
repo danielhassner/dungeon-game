@@ -1,5 +1,5 @@
 import { FOLK_NAMES, FOLK_TRADES, LOST_LINES } from '../data/town';
-import { WILDS, BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, HAZARD, HAZARD_OF, isBossDepth, bossFor, bossIndex, SECRET_BOSS } from '../data/world';
+import { WILDS, BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, guardianHp, tough, HAZARD, HAZARD_OF, isBossDepth, bossFor, bossIndex, SECRET_BOSS } from '../data/world';
 import { ITEM_POOL, byType, getRandomLoot, getRandomSpellbook, goldPile } from '../data/items';
 import { STARTER_GEAR } from '../data/companions';
 import type { Path } from '../data/paths';
@@ -34,7 +34,7 @@ export class Level {
     /** Rift arenas are not part of the stairs, and are never saved. */
     trial = false;
     /** Lanternrest: no walls, no monsters, no darkness. */
-    town = false; /** Since the true ending, it is morning there. */ dawn = false; /** Inside your own house. */ indoors = false; /** A room with a roof and a light on, away from home. */ cosy = false; /** What the trees are doing, in places that do not get it from the floor number. */ season = ''; /** Inside a picture: the color of the paper, and whether there is any such thing as dark. */ paper = ''; bright = false; /** Whose back this is. */ giant = '';
+    town = false; /** Since the true ending, it is morning there. */ dawn = false; /** Inside your own house. */ indoors = false; /** A room with a roof and a light on, away from home. */ cosy = false; /** What the trees are doing, in places that do not get it from the floor number. */ season = ''; /** Inside a picture: the color of the paper, and whether there is any such thing as dark. */ paper = ''; bright = false; /** Whose back this is. */ giant = ''; /** The post has been. */ mail = false;
     /** Ruins: tiles that swap with the sky when a lever is pulled, and bridges that are not there yet. */
     swaps?: [number, number][]; grows?: Record<string, [number, number][]>;
     /** The way down that led here, and what falls from its sky. */
@@ -377,13 +377,13 @@ export class Level {
 
     makeEnemy(x: number, y: number, eType: string, elite?: string): Entity {
         const def = ENEMY_DB[eType] || ENEMY_DB['Skeleton'], el = elite ? ELITES[elite] : null;
-        const hp = Math.round(floorHp(this.depth) * def.hp * (el?.hp || 1) * rules.hp);
+        const hp = Math.round(floorHp(this.depth) * tough(this.depth) * def.hp * (el?.hp || 1) * rules.hp);
         return { x, y, type: 'enemy', enemyType: eType, hp, maxHp: hp, dead: false, baseColor: def.color, size: def.size * (el ? 1.18 : 1) * rules.size, elite, abilityCd: rand(1.5, 4), attackCd: rand(0, 1), disguised: eType === 'Mimic' && !elite };
     }
 
     private placeBoss(room: Room) {
         const b = bossFor(this.depth), again = Math.floor((this.depth / 3 - 1) / 4);
-        const hp = Math.round(floorHp(this.depth) * b.hp * 2.6 * (1 + again * 0.5) * rules.hp);
+        const hp = Math.round(floorHp(this.depth) * b.hp * 2.6 * guardianHp(this.depth) * (1 + again * 0.5) * rules.hp);
         this.bossAlive = true;
         this.entities.push({ x: (room.cx + 0.5) * TILE, y: (room.cy - 1.5) * TILE, type: 'enemy', enemyType: b.name, boss: bossIndex(this.depth), hp, maxHp: hp, dead: false, baseColor: b.color, size: b.size, abilityCd: 2.5, attackCd: 1, homeX: (room.cx + 0.5) * TILE, homeY: (room.cy + 0.5) * TILE });
     }
