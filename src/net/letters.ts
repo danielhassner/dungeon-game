@@ -51,6 +51,6 @@ export const FEELS = ['easy', 'right', 'hard', 'dull'] as const;
 const word = (v: unknown) => String(v ?? '').replace(/[^a-z]/gi, '').slice(0, 20).toLowerCase();
 export function readVerdict(o: any): Verdict | null { if (!o || typeof o !== 'object') return null; const floor = whole(o.floor, 500), mins = whole(o.mins, 10000), feel = word(o.feel); return !floor || mins === null || !(FEELS as readonly string[]).includes(feel) ? null : { floor, mins, feel, cls: word(o.cls), diff: word(o.diff), part: word(o.part), won: !!o.won }; }
 export const readVerdicts = (v: unknown) => (Array.isArray(v) ? v.slice(-30) : []).map(readVerdict).filter((x): x is Verdict => !!x);
-/** Only whoever owns the page, or the server, can read these. They carry no name. */
+/** Only whoever owns the page, or the server, can read these. They carry no name, but the document is named after your account, so they are not anonymous. */
 export const sendVerdicts = () => { const runs = readVerdicts(profile.verdicts); return send(w => 'page' in w ? put(w.page, 'feedback', { at: Date.now(), runs }) : post(w.server, '/feedback', { runs })); };
 export async function allVerdicts(): Promise<Verdict[] | null> { try { const w = await patience(connect()); if (!w || !('page' in w) || !await w.page.user.isOwner?.()) return null; const s = await patience<any>(w.page.db.collection('feedback').orderBy('at', 'desc').limit(300).get()); return s.docs.flatMap((d: any) => readVerdicts(d.data()?.runs)); } catch { return null; } }
