@@ -11,9 +11,11 @@ export class PadMenu {
     private set(e: HTMLElement) { this.clear(); this.cur = e; e.classList.add('pad-focus'); e.scrollIntoView({ block: 'nearest' }); e.dispatchEvent(new MouseEvent('mouseenter', { clientX: e.getBoundingClientRect().right, clientY: e.getBoundingClientRect().top })); }
     update(p: Pad, dt: number, back: () => void) {
         const root = this.root(); if (!root) { this.clear(); return; }
-        const all = [...root.querySelectorAll<HTMLElement>('button, .ware, .item-slot, .boon-card')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 4 && !(e as HTMLButtonElement).disabled && r.bottom > -400; }); if (!all.length) return;
+        const all = [...root.querySelectorAll<HTMLElement>('button, select, .ware, .item-slot, .boon-card')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 4 && !(e as HTMLButtonElement).disabled && r.bottom > -400; }); if (!all.length) return;
         if (!this.cur || !all.includes(this.cur)) { this.set(all.find(e => e.matches('.boon-card, .primary, .big')) || all.find(e => !e.classList.contains('close-btn')) || all[0]); return; }
         if (p.hit(BTN.b)) { back(); return; }
+        // A list: A goes on to the next thing in it, X goes back.
+        const s = this.cur; if (s instanceof HTMLSelectElement && (p.hit(BTN.a) || p.hit(BTN.x))) { const n = s.options.length, name = s.getAttribute('aria-label'); s.selectedIndex = (s.selectedIndex + (p.down(BTN.x) ? n - 1 : 1)) % n; s.dispatchEvent(new Event('change')); const again = [...root.querySelectorAll('select')].find(o => o.getAttribute('aria-label') === name); if (again) this.set(again); return; }
         if (p.hit(BTN.a)) { const c = this.cur; c.click(); return; }
         this.wait -= dt; const x = p.move.x + (+p.down(BTN.right) - +p.down(BTN.left)), y = p.move.y + (+p.down(BTN.down) - +p.down(BTN.up));
         if (Math.hypot(x, y) < 0.5) { this.wait = 0; return; } if (this.wait > 0) return; this.wait = 0.19;

@@ -20,6 +20,7 @@ Then open the address it prints. On Windows you can double-click `Dungeon_Game.b
 | Ultimate | T |
 | Hold companions here, focus on a monster | Z, X |
 | Ride, glide | Y |
+| Leave a letter | L |
 | Switch character | C |
 | Inventory, map, skills | Tab, M, K |
 | Fellowship, chronicle, photo mode | B, N, P |
@@ -52,6 +53,13 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 - The Wind Post in Lanternrest starts three races through the sky. Your best run flies beside you as a ghost.
 - Captain Merrow, on the far jetty, has a list of jobs. Bottles, races and the list turn up pieces of a map, and every three pieces show the way to a hidden ruin.
 - The house with the blue door is yours. Press M inside to decorate. Furniture and rooms cost embers, and fishing, racing, guardians and endings earn pieces you cannot buy.
+- Pick what grows on the floors and cook it, three things to a pot, in your own house or at the café. A meal helps everybody until the next guardian. You can also run the café for an evening.
+- Eggs turn up in quiet corners. Put a nest in your house, hatch them, feed what comes out, and take it with you.
+- Each season has a festival in the town square, with a game and three medals.
+- Put an easel in your house to step into four paintings, each drawn in its own style.
+- From floor 5, every third floor has a rope. It leads onto the back of something the size of a floor. Hold on when it shakes, and pull out the spears.
+- Each hidden ruin you finish gives you a part for a ship. Build it at the dock in Lanternrest and sail to four far lands, with your companions as crew.
+- You can leave letters on the floor for other players, made from a fixed list of words.
 - Another adventurer is on their way down too. Race them, duel them, help them or give them a potion. Do it often enough and they stop being a rival.
 - Beneath floor 12 there is one more door. There are five endings, and the best ones depend on who you brought home. The Chronicle keeps track.
 - When a companion trusts you completely, their story ends in a boss fight of its own.
@@ -66,9 +74,9 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 
 **The gallery** on the first screen has six floors to start with, and every floor other people hang there. Play one, and rate it once you have finished it. You can hang up to three of your own, and take them down again. It shares whatever the leaderboard below uses.
 
-## Daily leaderboard and gallery
+## Leaderboard, gallery and letters
 
-Without any setup, the board shows only your own runs, and the gallery only the floors that come with the game. To share them, run the small server that comes with the game (Node 20 or newer, nothing to install) somewhere people can reach:
+Without any setup, the board shows only your own runs, the gallery only the floors that come with the game, and letters only ones from the game and yourself. To share them, run the small server that comes with the game (Node 20 or newer, nothing to install) somewhere people can reach:
 
 ```
 PORT=8787 DATA=./leaderboard.json ORIGIN=https://your-game-site node server/leaderboard.mjs
@@ -80,7 +88,11 @@ Then build the game with its address:
 VITE_LEADERBOARD_URL=https://your-server npm run build
 ```
 
-The same server keeps the gallery. To be able to take a floor down, start it with `ADMIN` set to a secret of at least 12 characters, and send that to `/remove`; the top of the file shows how.
+The same server keeps the gallery and the letters. A letter is stored as numbers that stand for phrases in `src/data/letters.ts`, so nobody can write anything of their own.
+
+At the end of a run the game asks how it felt. Answers go to `/feedback` without a name, and only the `ADMIN` secret can read them. Monster strength is set near the end of `src/data/world.ts` (`floorHp`, `floorDmg`, `bite`, `tough`, `guardianHp`).
+
+To be able to take a floor down, start it with `ADMIN` set to a secret of at least 12 characters, and send that to `/remove`; the top of the file shows how.
 
 Set `TRUST_PROXY=1` only if the server sits behind a proxy you control. It rejects impossible scores and limits how often each address can post, but the game runs in the player's browser, so a determined cheat can still send a believable fake.
 
@@ -91,7 +103,7 @@ Set `TRUST_PROXY=1` only if the server sits behind a proxy you control. It rejec
 | `src/data` | Items, spells, skills, classes, boons, sets, monsters, stories, achievements. Start here to add content. |
 | `src/engine` | Game loop, combat, AI, level generation, sound, saving, and the renderer |
 | `src/render` | Tiles, characters, monsters, sky and scenery, all drawn in code |
-| `src/net`, `server` | The daily leaderboard and the gallery, in the game and on a server |
+| `src/net`, `server` | The daily leaderboard, the gallery and the letters, in the game and on a server |
 | `src/ui` | HUD, windows, settings, map, touch controls |
 | `public/items` | Item artwork |
 
