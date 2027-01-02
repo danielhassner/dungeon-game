@@ -1,4 +1,5 @@
 import { openShelf } from './Pad';
+import { openNotebook } from './Notebook';
 import { profile } from '../engine/profile';
 import { BRIEF_MEDALS, briefLine, mmss } from '../engine/brief';
 import { FINAL_DEPTH } from '../data/world';
@@ -76,12 +77,12 @@ export class UI {
     private tab: Tab = 'melee';
     private picked: { kind: 'spell' | 'melee'; id: string } | null = null;
     private sel = -1;
-    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | 'sky' | 'kitchen' | 'petting' | 'writing' | 'drawing' | null = null; openShelf(e: Entity) { openShelf(this.game, e); }
+    private source: Entity | null = null; private mode: 'talk' | 'shop' | 'forge' | 'loot' | 'choice' | 'recruit' | 'sky' | 'kitchen' | 'petting' | 'writing' | 'drawing' | 'notebook' | null = null; openNotebook(e: Entity) { openNotebook(this.game, e); } openShelf(e: Entity) { openShelf(this.game, e); }
     private hurtLevel = 0; private tick = 0; private partyKey = ''; private bagKey = '';
 
     constructor(private game: Game) {
         this.map = new MapView(game); this.touch = new Touch(game); this.home = new HomeUI(this); this.kitchen = new KitchenUI(this);
-        $('sky-stop').onclick = () => { game.stopSky(); $('sky-stop').blur(); }; $('home-btn').onclick = () => { $('home-btn').blur(); this.home.open(game); }; $('tip-close').onclick = () => { $('tip').hidden = true; }; $('lesson-skip').onclick = () => { $('lesson-skip').blur(); endLesson(game, true); }; $('decorate-btn').onclick = () => { this.close('game-menu'); this.home.open(game); };
+        $('sky-stop').onclick = () => { game.stopSky(); $('sky-stop').blur(); }; $('sky-more').onclick = () => { $('sky-more').blur(); game.mini?.more?.run(game); }; $('home-btn').onclick = () => { $('home-btn').blur(); this.home.open(game); }; $('tip-close').onclick = () => { $('tip').hidden = true; }; $('lesson-skip').onclick = () => { $('lesson-skip').blur(); endLesson(game, true); }; $('decorate-btn').onclick = () => { this.close('game-menu'); this.home.open(game); };
         ['inventory-panel', 'interaction-panel', 'skill-tree-panel', 'map-panel', 'party-panel', 'game-menu'].forEach(id => draggable($(id)));
         document.querySelectorAll<HTMLElement>('[data-close]').forEach(b => b.onclick = () => this.close(b.dataset.close!));
         const bind = (id: string, run: () => void) => { $(id).onclick = () => { $(id).blur(); audio.play('ui'); run(); }; };
@@ -257,7 +258,7 @@ export class UI {
         setText($('stat-ac'), `🛡️ ${p.ac}`); setText($('gold-count'), `🪙 ${g.rich ? '∞' : g.gold.toLocaleString()}`); setText($('stat-sp'), g.skillPoints ? `🌟 ${g.skillPoints} to spend` : '');
         setClass($('skills-toggle'), 'glow', g.skillPoints > 0 && !g.rich); setClass($('hero-plate'), 'low', p.hp / p.maxHp < 0.3);
         const wx = WEATHERS[g.level.weather], sn = seasonOf(g.currentDepth), air = g.level.town || g.trial ? '' : `<span title="${sn.name}: ${esc(sn.desc)}">${sn.icon}</span>${wx ? `<span title="${esc(wx.name)}: ${esc(wx.desc)}">${wx.icon}</span>` : ''}`;
-        const errand = deedLine(g), line = g.mini?.line ? g.mini.line(g) : g.race || g.carry ? skyLine(g) : g.brief ? [briefLine(g.run.time, g.currentDepth, FINAL_DEPTH), errand].filter(Boolean).join('<br>') : errand; setHidden($('sky-hud'), !line || !!this.source && !g.mini?.quiet); if (line) { setText($('sky-stop'), g.mini?.halt || 'Give up'); setHtml($('sky-line'), line); setHidden($('sky-stop'), !g.race && !g.mini?.stop); } if (this.tipTimer > 0 && !g.isPaused && (this.tipTimer -= dt) <= 0) $('tip').hidden = true;
+        const errand = deedLine(g), line = g.mini?.line ? g.mini.line(g) : g.race || g.carry ? skyLine(g) : g.brief ? [briefLine(g.run.time, g.currentDepth, FINAL_DEPTH), errand].filter(Boolean).join('<br>') : errand; setHidden($('sky-hud'), !line || !!this.source && !g.mini?.quiet); if (line) { setText($('sky-stop'), g.mini?.halt || 'Give up'); setHtml($('sky-line'), line); setHidden($('sky-more'), !g.mini?.more); if (g.mini?.more) setText($('sky-more'), g.mini.more.label); setHidden($('sky-stop'), !g.race && !g.mini?.stop); } if (this.tipTimer > 0 && !g.isPaused && (this.tipTimer -= dt) <= 0) $('tip').hidden = true;
         const ls = g.lesson; setHidden($('lesson'), !ls); if (ls) { $('lesson').classList.toggle('small', this.anyWindow); const q = STEPS[ls.step]; setHtml($('lesson-text'), `<b>${ls.step + 1}. ${esc(q.name)}</b><p>${esc(q.say)}</p><div>${q.keys(g).map(([k, w]) => `<span><kbd>${esc(k)}</kbd>${esc(w)}</span>`).join('')}</div>`); this.glim(); setVar($('lesson-bar'), 'width', `${ls.step / STEPS.length * 100}%`); }
         setText($('stat-depth'), g.level.indoors ? 'Your house' : g.lesson ? 'The First Stair' : g.trial?.ruin ? ruinById(g.trial.ruin).name : g.town && !g.trial ? 'Lanternrest' : g.trial?.name || `Floor ${g.currentDepth} · ${g.trial ? g.trial.hero ? FINALES[g.trial.hero.role].place : g.trial.duel ? 'A friendly duel' : g.trial.last ? 'The First Dark' : g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), air + tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
         const rc = g.rival?.race, rv = rc && rivalById(g.rival!.id); setHidden($('race'), !rc || !!g.trial || !!g.town); if (rc && rv) { const d = g.currentDepth, span = rc.target - Math.min(d, Math.floor(rc.at), rc.target - 1); setHtml($('race'), `<b>${rv.icon} ${esc(rv.name)}: floor ${Math.floor(rc.at)}</b><i><u style="left:${Math.round((1 - (rc.target - rc.at) / Math.max(1, span)) * 50) * 2}%">${rv.icon}</u></i><small>Race to floor ${rc.target}</small>`); }

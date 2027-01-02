@@ -1,3 +1,5 @@
+import { BRIEF_TIMES } from '../engine/brief';
+import { CASES } from './cases';
 import { LANDMARKS } from './depths';
 import { DISHES } from './cooking';
 import { FESTIVALS } from './festivals';
@@ -15,6 +17,7 @@ export interface Achievement { id: string; name: string; icon: string; desc: str
 const A = (id: string, icon: string, name: string, desc: string, embers: number, done: Achievement['done']): Achievement => ({ id, icon, name, desc, embers, done });
 const sets = (g: Game) => Object.values(g.player.setCount);
 
+const campSize = (p: Profile) => Object.values(p.camps).reduce((n, c) => n + Object.values(c).filter(Boolean).length, 0);
 export const ACHIEVEMENTS: Achievement[] = [
     A('first_blood', '🩸', 'First Blood', 'Slay a monster.', 2, p => p.stats.kills >= 1),
     A('hundred', '⚔️', 'A Hundred Graves', 'Slay 100 monsters.', 6, p => p.stats.kills >= 100),
@@ -96,4 +99,16 @@ export const ACHIEVEMENTS: Achievement[] = [
     A('hunters', '🗡️', 'They Talk About You', 'Beat 10 hunters.', 30, p => p.stats.hunters >= 10),
     A('mark', '❂', 'Worth the Walk', 'Visit a great place.', 4, p => p.marks.length >= 1),
     A('marks', '🧭', 'Thirteen Postcards', 'Visit the great place in every land.', 60, p => p.marks.length >= LANDMARKS.length),
+    A('brief', '🕯️', 'Home Before Bedtime', 'Finish a short night.', 10, p => p.brief.wins >= 1),
+    A('briefgold', '⏱️', 'The Soup Is Still Warm', 'Win gold in a short night.', 25, p => p.brief.wins >= 1 && p.brief.best > 0 && p.brief.best <= BRIEF_TIMES[0]),
+    A('siege', '🔔', 'Not One Step Further', 'See the sun come up after the Long Night.', 20, p => p.siege.wins >= 1),
+    A('siegegold', '🥘', 'Every Lamp Lit', 'Win gold in the Long Night.', 35, p => p.siege.best >= 3),
+    A('relit', '🏮', 'Somebody Leave a Light On', 'Light 25 lamps again.', 10, p => p.stats.relit >= 25),
+    A('gull', '🏴‍☠️', 'The Most Wanted Pirate', 'Bring Hester Gull home.', 25, p => p.ship.gull.friend),
+    A('camp', '🏕️', 'Room With a View', 'Put something up on a giant’s back.', 6, p => campSize(p) >= 1),
+    A('camps', '⛺', 'A Town of Three Hills', 'Put up 12 things on your giants.', 30, p => campSize(p) >= 12),
+    A('ride', '🌠', 'Once Around the Stars', 'Ride a giant.', 8, p => p.stats.rides >= 1),
+    A('sketch', '🎨', 'All My Own Work', 'Find every star in a picture you painted.', 10, p => p.sketches.some(s => s.best > 0)),
+    A('case', '🔍', 'It Was You', 'Close a case for the Night Watch.', 8, p => p.cases.solved >= 1),
+    A('cases', '📌', 'Every Kind of Trouble', 'See all eight cases.', 40, p => p.cases.seen.length >= CASES.length),
 ];

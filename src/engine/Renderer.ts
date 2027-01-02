@@ -28,6 +28,7 @@ import '../render/festival';
 import '../render/paintings';
 import '../render/ship';
 import '../render/town-night';
+import '../render/evening';
 import '../render/camp';
 import { drawWanderers } from '../render/giants';
 import { profile } from './profile';
@@ -559,7 +560,7 @@ export class Renderer {
             else if (e.type === 'thing') this.thingLabel(e, x, y, label, bubble);
             else if (e.type === 'keepsake') label(e.name, x, y - 40, '#ffe6c0', 13);
             else if (e.type === 'updraft') { if (e.name && Math.hypot(e.x - g.player.x, e.y - g.player.y) < 330) label(e.name, x, y - 62, '#dff2ff', 12, 0.9); }
-            else if (e.type === 'folk') { const mk = level.town && e.who >= 0 ? markOf(g, e) : ''; if (mk) label(mk, x, top - 20 + Math.sin(t * 4) * 3, mk === '?' ? '#8dffb0' : mk === '!' ? '#ffd98a' : '#b9b4c8', mk === '…' ? 20 : 25); if (e.lost) { label(e.name, x, top - 8, '#ffe0b0', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffd98a', 25); } else if (e.name && (e.child || Math.hypot(e.x - g.player.x, e.y - g.player.y) < 230)) label(e.name, x, top - (e.child ? -18 : 4), '#ffe9c8', 12, 0.9); if (e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y); }
+            else if (e.type === 'folk') { const mk = level.town && e.who >= 0 && g.mini?.kind !== 'case' ? markOf(g, e) : ''; if (mk) label(mk, x, top - 20 + Math.sin(t * 4) * 3, mk === '?' ? '#8dffb0' : mk === '!' ? '#ffd98a' : '#b9b4c8', mk === '…' ? 20 : 25); if (e.lost) { label(e.name, x, top - 8, '#ffe0b0', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffd98a', 25); } else if (e.name && (e.child || Math.hypot(e.x - g.player.x, e.y - g.player.y) < 230)) label(e.name, x, top - (e.child ? -18 : 4), '#ffe9c8', 12, 0.9); if (e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y); }
             else if (e.type === 'skipper') { const mk = g.isSandbox ? '' : skipperMark(); label('Captain Merrow', x, y - 80, '#ffe9c8', 13); if (mk) label(mk, x, y - 98 + Math.sin(t * 4) * 3, mk === '?' ? '#8dffb0' : mk === '!' ? '#ffd98a' : '#b9b4c8', 25); }
             else if (e.type === 'prize' && g.carry?.stops.includes(e.id)) label(`${g.carry.icon} here!`, x, y - 96 + Math.sin(t * 5) * 4, '#ffe27a', 18);
             else if (e.type === 'npc') { label(e.name, x, top - 12, '#ffe9a8', 14); if (g.quest?.completed) label('?', x, top - 29 + Math.sin(t * 4) * 3, '#ffe27a', 27); }

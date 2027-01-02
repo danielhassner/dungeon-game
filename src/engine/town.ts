@@ -1,3 +1,4 @@
+import { placeWatch, tidyEvening, witness } from './cases';
 import { BUILDINGS, FOLK_NAMES, FOLK_TRADES, HOUSES, nextBuilding, SWORN_LINES, TOWN_LINES, type Building } from '../data/town';
 import { COMPANION_TEMPLATES } from '../data/companions';
 import { ITEM_POOL } from '../data/items';
@@ -69,7 +70,7 @@ export function buildTown(depth: number, folk: Folk[], heroes: string[], extra: 
     }
     // The post with the ribbons, out where the wind starts, and a dock where a ship could be.
     const shore = (ang: number) => { let best = 1e9, x0 = 0, y0 = 0; home.forEach((d, i) => { if (d < 0) return; const x = i % W, y = Math.floor(i / W), dx = x + 0.5 - C, dy = y + 0.5 - C, t = Math.atan2(dy, dx) - ang, off = Math.atan2(Math.sin(t), Math.cos(t)), k = Math.abs(off) * 14 - Math.hypot(dx, dy); if (l.tiles[y][x] !== FLOOR || paved.has(i) || l.entities.some(e => Math.hypot(e.x - (x + 0.5) * TILE, e.y - (y + 0.5) * TILE) < 100) || l.tiles[y + 1][x] !== FLOOR && l.tiles[y][x + 1] !== FLOOR) return; if (k < best) { best = k; x0 = x; y0 = y; } }); return at(x0 + 0.5, y0 + 0.5); };
-    l.entities.push({ ...shore(2.35), type: 'windpost', R, dead: false }); placeDock(l, extra.ship || 0, !!extra.ines, shore); if (extra.gull) moorGull(l, shore(-0.82)); placeBell(l, !!extra.tamed); if (extra.horn) placeHorn(l, shore(1.35));
+    l.entities.push({ ...shore(2.35), type: 'windpost', R, dead: false }); placeDock(l, extra.ship || 0, !!extra.ines, shore); if (extra.gull) moorGull(l, shore(-0.82)); placeBell(l, !!extra.tamed); placeWatch(l); if (extra.horn) placeHorn(l, shore(1.35));
     // Every finished story leaves something standing.
     const full = new Set<number>(); for (const t of new Set(folk.filter(taleDone).map(f => f.trade))) { const k = Object.keys(TALES).indexOf(t); let done = false; for (let r = 6.6; r < 13 && !done; r += 0.7) for (let j = 0; j < 9 && !done; j++) { const a = k / 15 * 6.283 + 0.2 + (j % 2 ? 1 : -1) * j * 0.05, x = Math.floor(C + Math.cos(a) * r), y = Math.floor(C + Math.sin(a) * r), i = y * W + x; let ok = home[i] >= 0; for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) { const n = i + yy * W + xx; if (l.tiles[y + yy][x + xx] !== FLOOR || full.has(n) || (!xx || !yy) && paved.has(n)) ok = false; } if (!ok || l.entities.some(e => Math.hypot(e.x - (x + 0.5) * TILE, e.y - (y + 0.5) * TILE) < 70)) continue; full.add(i); done = true; l.entities.push({ ...at(x + 0.5, y + 0.5), type: 'deco', id: t, name: TALES[t].sight, dead: false }); } }
     (extra.friends || []).forEach((q, i) => { const a = 0.9 + i * 1.3, s = l.freeSpot((C + Math.cos(a) * 5) * TILE, (C + Math.sin(a) * 5) * TILE); l.entities.push({ x: s.x, y: s.y, type: 'folk', name: q.name, rival: q.id, trade: 'friend', color: q.color, seed: 40 + i, who: -1, wait: 1 + i, dead: false }); });
@@ -107,6 +108,7 @@ export function sendHome(g: Game, e: Entity) {
 
 // ── Life in town ───────────────────────────────────────────────────────────
 export function updateTown(g: Game, dt: number) {
+    tidyEvening(g);
     for (const e of g.level.entities) {
         if (e.type !== 'folk') continue; e.moving = false; if (e.sayTimer > 0) e.sayTimer -= dt;
         if (Math.hypot(g.player.x - e.x, g.player.y - e.y) < 80) { e.face = (g.player.x - g.player.y) - (e.x - e.y) > 0 ? 1 : -1; continue; }
@@ -116,7 +118,7 @@ export function updateTown(g: Game, dt: number) {
         if (!g.level.move(e, dx / d * 62 * dt, dy / d * 62 * dt, 14)) { e.goal = null; e.wait = 0.4; continue; } e.walk = (e.walk || 0) + dt * 6; e.moving = true; e.face = dx - dy > 0 ? 1 : -1;
     }
 }
-export function chat(g: Game, e: Entity) { if (e.rival) { e.say = pick(rivalById(e.rival)!.town); e.sayTimer = 4.6; audio.play('ui'); return; } if (!(e.role && Math.random() < 0.6) && e.who >= 0 && talk(g, e)) return; e.say = e.role && SWORN_LINES[e.role] && Math.random() < 0.6 ? SWORN_LINES[e.role] : pick(TOWN_LINES); e.sayTimer = 4.2; audio.play('ui'); }
+export function chat(g: Game, e: Entity) { if (witness(g, e)) return; if (e.rival) { e.say = pick(rivalById(e.rival)!.town); e.sayTimer = 4.6; audio.play('ui'); return; } if (!(e.role && Math.random() < 0.6) && e.who >= 0 && talk(g, e)) return; e.say = e.role && SWORN_LINES[e.role] && Math.random() < 0.6 ? SWORN_LINES[e.role] : pick(TOWN_LINES); e.sayTimer = 4.2; audio.play('ui'); }
 
 /** Things that refill each time a guardian falls. */
 export const ready = (g: Game, id: string) => (g.townUsed[id] ?? -1) < g.run.bosses;

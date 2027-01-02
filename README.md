@@ -59,6 +59,13 @@ Every key can be changed under Controls & Settings. On a phone or tablet, on-scr
 - Put an easel in your house to step into four paintings, each drawn in its own style.
 - From floor 5, every third floor has a rope. It leads onto the back of something the size of a floor. Hold on when it shakes, and pull out the spears.
 - Each hidden ruin you finish gives you a part for a ship. Build it at the dock in Lanternrest and sail to four far lands, with your companions as crew.
+- Once you have freed a giant, a long horn stands at the edge of town. Blow it, build a camp on the giant's back, and ride it around the stars, down to the next floor or out to a far land.
+- A pirate ship called the Borrowed Spoon will come after you on a later voyage. You can fight her or find out what she is hungry for.
+- The easel also has a clean sheet on it. Paint a picture, add stars, monsters and friends, pick a style, and walk into it.
+- Ring the night bell when six people live in Lanternrest to face the Long Night. Keep the lamps lit until morning. Every trade helps in its own way.
+- After every guardian, the Night Watch has a small mystery: six visitors, four clues, and one answer that fits.
+- Short of time? **A short night** is a whole adventure in about fifteen minutes.
+- Floors come in six shapes, and most have an errand, a few traps that hurt monsters too, and now and then a great place you will only see in that land.
 - You can leave letters on the floor for other players, made from a fixed list of words.
 - Another adventurer is on their way down too. Race them, duel them, help them or give them a potion. Do it often enough and they stop being a rival.
 - Beneath floor 12 there is one more door. There are five endings, and the best ones depend on who you brought home. The Chronicle keeps track.

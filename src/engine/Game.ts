@@ -1,3 +1,4 @@
+import { witnessMark } from './cases';
 import * as kitchen from './kitchen';
 import * as pets from './pets';
 import { tieRope } from './giant';
@@ -652,7 +653,7 @@ export class Game {
         for (const c of this.roster) if (c.downed) offer(c.x, c.y, `Revive ${c.name}`, () => this.revive(c), -40);
         for (const e of this.level.entities) {
             if (e.dead || e.used || (e.type === 'stairs-down' && this.boss) || Math.abs(e.x - p.x) > 130 || Math.abs(e.y - p.y) > 130 || !INTERACTIVE.includes(e.type) || (e.type === 'champion' && (this.trial?.last || e.ally && this.inFight) && !e.down)) continue;
-            const say = this.promptLabel(e); if (say) offer(e.x, e.y, say, () => this.interact(e), e.isCorpse ? 10 : 0);
+            const say = this.promptLabel(e); if (say) offer(e.x, e.y, say, () => this.interact(e), e.isCorpse ? 10 : this.mini?.kind === 'case' ? e.evening || witnessMark(this, e) ? -70 : 30 : 0);
         }
         for (const c of this.level.cracks) if (this.level.fog[c.y][c.x]) offer((c.x + 0.5) * TILE, (c.y + 0.5) * TILE, 'Push the cracked wall', () => openCrack(this, c.x, c.y));
         const tx = Math.floor(p.x / TILE), ty = Math.floor(p.y / TILE);
