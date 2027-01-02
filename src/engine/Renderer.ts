@@ -28,6 +28,7 @@ import '../render/festival';
 import '../render/paintings';
 import '../render/ship';
 import '../render/town-night';
+import '../render/camp';
 import { drawWanderers } from '../render/giants';
 import { profile } from './profile';
 import { backMini, overMini, paintOver, underMini } from '../render/minis';

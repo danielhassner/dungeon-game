@@ -17,8 +17,8 @@ export const seenInside = (g: Game, id: string) => g.isSandbox || profile.canvas
 /** The easel shows the next picture once you have finished the one before it. */
 export const hanging = (g: Game) => PAINTINGS.filter((_, i) => !i || seenInside(g, PAINTINGS[i - 1].id));
 export function openEasel(g: Game, e: Entity) {
-    const one = e.id.startsWith('art-') ? paintingById(e.id.slice(4)) : null; if (one) { ask(g, e, one); return; } const h = hanging(g);
-    if (h.length === 1) { ask(g, e, h[0]); return; } g.ui.openChoice(e, 'THE EASEL', 'There are several canvases leaning against each other. They move over to make room for you.', [...h.map(p => ({ label: `${p.icon} ${p.name}${seenInside(g, p.id) ? '' : ' (new)'}`, run: () => ask(g, e, p) })), { label: 'Leave them be', run: () => 0 }]);
+    const one = e.id.startsWith('art-') && e.id !== 'art-mine' ? paintingById(e.id.slice(4)) : null; if (e.id === 'art-mine') { g.ui.openShelf(e); return; } if (one) { ask(g, e, one); return; } const h = hanging(g);
+    g.ui.openChoice(e, 'THE EASEL', h.length > 1 ? 'There are several canvases leaning against each other. They move over to make room for you.' : 'There is a canvas on it that somebody else started, and a clean sheet behind that nobody has.', [{ label: '🎨 Paint a picture of your own', run: () => g.ui.openShelf(e) }, ...h.map(p => ({ label: `${p.icon} ${p.name}${seenInside(g, p.id) ? '' : ' (new)'}`, run: () => ask(g, e, p) })), { label: 'Leave them be', run: () => 0 }]);
 }
 function ask(g: Game, e: Entity, p: Painting) { g.ui.openChoice(e, p.name.toUpperCase(), `${p.look}\n${p.by}.\n${p.icon} ${p.how}`, [{ label: 'Step into the picture', run: () => enter(g, p) }, { label: 'Only look', run: () => 0 }]); }
 

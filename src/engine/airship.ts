@@ -96,7 +96,7 @@ function sail(g: Game, dt: number) {
 function sink(g: Game) { const v = g.mini as Voyage; if (!v) return; g.mini = null; audio.play('portal'); leaveRift(g); g.ui.toast('Merrow turns her around', 'big', `“She floats better backwards.” You are home, with ${v.loot} lanterns and some new holes`); pay(g, Math.floor(v.loot / 2)); }
 function turnBack(g: Game) { if (!g.mini) return; g.mini = null; leaveRift(g); g.ui.toast('Home again', '', 'The sky will still be there tomorrow'); }
 function pay(g: Game, n: number) { if (!n || g.isSandbox) return; g.dropGold(g.player.x, g.player.y, n * (5 + g.currentDepth * 1.5)); g.gainEmbers(Math.min(6, Math.floor(n / 8))); const ids = Object.keys(PARTS).filter(i => i !== 'heart'); for (let i = 0; i < n / 12; i++) { const q = pick(ids); g.parts[q] = (g.parts[q] || 0) + 1; } if (n > profile.ship.best) profile.ship.best = n; saveProfile(); }
-function land_(g: Game, r: Land, loot: number) {
+export function land_(g: Game, r: Land, loot: number) {
     g.mini = null; const l = buildRuin(r, g.currentDepth), t = g.trial!; t.ruin = r.id; t.name = r.name; t.lit = []; g.moveTo(l, l.spawnX, l.spawnY); g.roster.forEach(c => { c.downed = false; c.heal(c.maxHp); }); g.updateMood(); audio.play('door'); pay(g, loot); g.fx.after(1.9, () => { if (g.level === l) g.ui.toast(r.name, 'big', r.intro); });
 }
 

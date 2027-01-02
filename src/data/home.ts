@@ -60,6 +60,7 @@ export const FURNITURE: Furniture[] = [
     P('fireflyjar', '🫙', 'The firefly who stayed', null, 'First prize at Firefly Night. The lid is off. Nobody has left.', { light: ['#e8ff8a', 260] }),
     P('bigpumpkin', '🎃', 'Your face, as a pumpkin', null, 'First prize at the Great Pumpkin Roll. A good likeness.', { light: ['#ffb03a', 230] }),
     P('snowglobe', '🔮', 'The Treaty of Snow', null, 'First prize in the Snowball War. It is always that night in there.', { light: ['#cfe8ff', 190] }),
+    P('art-mine', '🎨', 'Painting: one of yours', null, 'You have been in there. You know exactly where everything is.', { use: 'paint' }),
     P('art-ink', '🖌️', 'Painting: Five Red Seals', null, 'You have been in there. There is still ink on your boots.', { use: 'paint' }),
     P('art-pixel', '👾', 'Painting: Level One', null, 'You have been in there. Everything had corners.', { use: 'paint' }),
     P('art-crayon', '🖍️', 'Painting: My House by Me', null, 'You have been in there. You left it more colorful.', { use: 'paint' }),

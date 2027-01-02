@@ -18,6 +18,6 @@ export interface Mini {
     line?: (g: Game) => string; stop?: (g: Game) => void; lose?: (g: Game) => void;
     /** Takes the controls away from your hero. */
     drive?: (g: Game, dt: number, c: Controls) => void;
-    /** No prompts while it lasts. */ quiet?: boolean; /** A song of its own. */ song?: string; /** How the whole picture is painted. */ style?: string;
+    /** No prompts while it lasts. */ quiet?: boolean; /** What the stop button says. */ halt?: string; /** A song of its own. */ song?: string; /** How the whole picture is painted. */ style?: string;
     [key: string]: any;
 }

@@ -21,4 +21,6 @@ export const addMiniArt = (a: Record<string, MiniArt>) => { Object.assign(ART, a
 export const backMini = (c: C, g: Game, t: number) => ART[g.mini!.kind]?.back?.(c, g, t);
 export const underMini = (c: C, g: Game, t: number, seen: Seen, lights: Light[]) => ART[g.mini!.kind]?.under?.(c, g, t, seen, lights);
 export const overMini = (c: C, g: Game, t: number, seen: Seen) => ART[g.mini!.kind]?.over?.(c, g, t, seen);
+/** The same picture, painted by somebody else. */
+export const paintLike = (who: string, c: C, g: Game, w: number, h: number, t: number) => ART[who]?.paint?.(c, g, w, h, t);
 export const paintOver = (c: C, g: Game, w: number, h: number, t: number) => ART[g.mini!.kind]?.paint?.(c, g, w, h, t);
