@@ -1,3 +1,6 @@
+import { profile } from '../engine/profile';
+import { BRIEF_MEDALS, briefLine, mmss } from '../engine/brief';
+import { FINAL_DEPTH } from '../data/world';
 import { deedLine } from '../engine/depths';
 import { ENDINGS } from '../data/endings';
 import { rivalById } from '../data/rivals';
@@ -96,7 +99,7 @@ export class UI {
 
     // ── Windows ────────────────────────────────────────────────────────────
     get isRebinding() { return !!settings.listening; }
-    private isOpen(id: string) { return !$(id).hidden; }
+    isOpen(id: string) { return !$(id).hidden; }
     private open(id: string) { $(id).hidden = false; }
     close(id: string) {
         if (!this.isOpen(id)) return;
@@ -168,7 +171,7 @@ export class UI {
     toggleParty() { if (this.isOpen('party-panel')) this.close('party-panel'); else { this.open('party-panel'); this.game.setPause('party', true); this.drawParty(); } }
     private drawParty() {
         const { game: g } = this, b = $('party-body'); b.innerHTML = ''; const h = g.hero, own = mounts(g), now = steed(g);
-        if (!g.daily && !g.custom) {
+        if (!g.shut) {
             b.append(el('h4', '', 'Who carries you')); const row = el('div', 'stable'); if (!own.length) b.append(el('p', 'hint', 'Nobody yet. Some floors have an island in the sky, and something may be waiting on it. Glide across from an updraft.'));
             for (const id of own) { const s = STEEDS[id], d = el('button', `steed ${now?.id === id ? 'on' : ''}`), c = el('canvas'); c.width = 170; c.height = 150; const k = c.getContext('2d')!; k.translate(85, 128); k.scale(1.3, 1.3); drawSteed(k, id, 1.1, 0, false); d.append(c, el('span', '', `<b>${esc(s.name)}</b><small>${esc(s.kind)}</small><small>${esc(s.desc)}</small>`)); d.style.setProperty('--c', s.color); d.onclick = () => { chooseMount(g, id); audio.play('equip'); this.drawParty(); }; row.append(d); } if (own.length) b.append(row, el('p', 'hint', `Press ${keyLabel(g.keyBinds.mount)} to ride. Ride off an edge towards an island and you will glide.`));
         }
@@ -253,7 +256,7 @@ export class UI {
         setText($('stat-ac'), `🛡️ ${p.ac}`); setText($('gold-count'), `🪙 ${g.rich ? '∞' : g.gold.toLocaleString()}`); setText($('stat-sp'), g.skillPoints ? `🌟 ${g.skillPoints} to spend` : '');
         setClass($('skills-toggle'), 'glow', g.skillPoints > 0 && !g.rich); setClass($('hero-plate'), 'low', p.hp / p.maxHp < 0.3);
         const wx = WEATHERS[g.level.weather], sn = seasonOf(g.currentDepth), air = g.level.town || g.trial ? '' : `<span title="${sn.name}: ${esc(sn.desc)}">${sn.icon}</span>${wx ? `<span title="${esc(wx.name)}: ${esc(wx.desc)}">${wx.icon}</span>` : ''}`;
-        const line = g.mini?.line ? g.mini.line(g) : g.race || g.carry ? skyLine(g) : deedLine(g); setHidden($('sky-hud'), !line); if (line) { setHtml($('sky-line'), line); setHidden($('sky-stop'), !g.race && !g.mini?.stop); } if (this.tipTimer > 0 && !g.isPaused && (this.tipTimer -= dt) <= 0) $('tip').hidden = true;
+        const errand = deedLine(g), line = g.mini?.line ? g.mini.line(g) : g.race || g.carry ? skyLine(g) : g.brief ? [briefLine(g.run.time, g.currentDepth, FINAL_DEPTH), errand].filter(Boolean).join('<br>') : errand; setHidden($('sky-hud'), !line); if (line) { setHtml($('sky-line'), line); setHidden($('sky-stop'), !g.race && !g.mini?.stop); } if (this.tipTimer > 0 && !g.isPaused && (this.tipTimer -= dt) <= 0) $('tip').hidden = true;
         const ls = g.lesson; setHidden($('lesson'), !ls); if (ls) { $('lesson').classList.toggle('small', this.anyWindow); const q = STEPS[ls.step]; setHtml($('lesson-text'), `<b>${ls.step + 1}. ${esc(q.name)}</b><p>${esc(q.say)}</p><div>${q.keys(g).map(([k, w]) => `<span><kbd>${esc(k)}</kbd>${esc(w)}</span>`).join('')}</div>`); this.glim(); setVar($('lesson-bar'), 'width', `${ls.step / STEPS.length * 100}%`); }
         setText($('stat-depth'), g.level.indoors ? 'Your house' : g.lesson ? 'The First Stair' : g.trial?.ruin ? ruinById(g.trial.ruin).name : g.town && !g.trial ? 'Lanternrest' : g.trial?.name || `Floor ${g.currentDepth} · ${g.trial ? g.trial.hero ? FINALES[g.trial.hero.role].place : g.trial.duel ? 'A friendly duel' : g.trial.last ? 'The First Dark' : g.trial.secret ? 'The Dream' : `Rift, wave ${g.trial.wave}/${g.trial.waves}` : g.level.biomeAt(p.x, p.y).name}`); const tw = g.allTwists; setHtml($('omens'), air + tw.map(t => `<span title="${esc(TWISTS[t].name)}: ${esc(TWISTS[t].desc)}">${TWISTS[t].icon}</span>`).join(''));
         const rc = g.rival?.race, rv = rc && rivalById(g.rival!.id); setHidden($('race'), !rc || !!g.trial || !!g.town); if (rc && rv) { const d = g.currentDepth, span = rc.target - Math.min(d, Math.floor(rc.at), rc.target - 1); setHtml($('race'), `<b>${rv.icon} ${esc(rv.name)}: floor ${Math.floor(rc.at)}</b><i><u style="left:${Math.round((1 - (rc.target - rc.at) / Math.max(1, span)) * 50) * 2}%">${rv.icon}</u></i><small>Race to floor ${rc.target}</small>`); }
@@ -518,9 +521,9 @@ export class UI {
     }
     /** Everything people in Lanternrest have asked you for, and who is ahead of you. */
     private drawErrands(body: HTMLElement) {
-        const g = this.game, list = active(g), ask = waiting(g), r = g.rival && !g.daily ? rivalById(g.rival.id) : null; if (g.custom) return;
+        const g = this.game, list = active(g), ask = waiting(g), r = g.rival && !g.shut ? rivalById(g.rival.id) : null; if (g.custom) return;
         if (r && (bondOf(g, r.id).met || g.rival!.race)) { const c = g.rival!.race; body.append(el('h4', '', 'Also in here'), el('div', 'quest-box', `<b>${r.icon} ${esc(r.full)}</b><p>${c ? `Racing you to floor ${c.target} for ${c.stake} gold. Now on floor ${Math.floor(c.at)}.` : esc(r.tag)}</p>`)); }
-        body.append(el('h4', '', 'For Lanternrest')); if (g.daily) { body.append(el('p', 'hint', 'The daily dungeon is closed to everybody else. Their requests will wait.')); return; } if (!list.length) body.append(el('p', 'hint', ask.length ? `${ask[0].name} the ${ask[0].trade} has something to ask you. Look for the ! in Lanternrest.` : 'Nobody is waiting for anything. People you send home will have things to ask.'));
+        body.append(el('h4', '', 'For Lanternrest')); if (g.shut) { body.append(el('p', 'hint', g.brief ? 'It is a short night. Their requests will wait for a longer one.' : 'The daily dungeon is closed to everybody else. Their requests will wait.')); return; } if (!list.length) body.append(el('p', 'hint', ask.length ? `${ask[0].name} the ${ask[0].trade} has something to ask you. Look for the ! in Lanternrest.` : 'Nobody is waiting for anything. People you send home will have things to ask.'));
         for (const f of list) { const a = askOf(f)!, t = taleOf(f.trade)!, have = a.goal === 'parts' ? g.parts[a.id!] || 0 : a.goal === 'gold' ? g.gold : f.n || 0, d = el('div', 'quest-box errand', `<h4>${esc(a.title)}</h4><p><b>${esc(f.name)}, ${esc(f.trade)}.</b> ${esc(errandLine(f))}</p><div class="bar quest"><i style="width:${Math.min(1, have / a.target) * 100}%"></i><span>${Math.min(have, a.target).toLocaleString()} / ${a.target}</span></div><small>Part ${(f.story || 0) + 1} of ${t.steps.length}${errandReady(g, f) ? '. Ready: go and see them' : ''}</small>`); body.append(d); }
         const done = people(g).filter(taleDone); if (done.length) { body.append(el('h4', '', 'What they gave you')); for (const f of done) body.append(el('p', 'gift', `<b>${esc(f.name)}, ${esc(f.trade)}.</b> ${esc(taleOf(f.trade)!.gives)}`)); }
     }
@@ -560,16 +563,21 @@ export class UI {
     }
     showDeath() {
         if (this.game.custom) { this.end('YOU HAVE PERISHED', `“${this.game.custom.name}” wins this time.`, 'death', this.floorButtons()); return; }
-        const s = this.game.isSandbox || this.game.daily ? null : loadSave(), a: HTMLElement[] = [];
-        if (s) a.push(button(`RETURN TO FLOOR ${s.currentDepth}`, () => reboot('load'), 'menu-btn primary'));
+        const short = this.game.brief, s = this.game.isSandbox || this.game.daily ? null : loadSave(short ? 'brief' : 'saga'), a: HTMLElement[] = [];
+        if (s) a.push(button(`RETURN TO FLOOR ${s.currentDepth}`, () => reboot(short ? 'brief-load' : 'load'), 'menu-btn primary'));
         if (this.game.daily) a.push(button('LEADERBOARD', () => board.open(), 'menu-btn primary'));
-        if (!this.game.daily) a.push(button('RESTART ODYSSEY', () => reboot('new'), 'menu-btn')); a.push(button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a); const q = verdictRow(this.game, false); if (q) $('end-actions').before(q);
+        if (!this.game.daily) a.push(button(short ? 'ANOTHER SHORT NIGHT' : 'RESTART ODYSSEY', () => reboot(short ? 'brief' : 'new'), 'menu-btn')); a.push(button('LEAVE', () => reboot('home'), 'menu-btn quiet')); this.end('YOU HAVE PERISHED', s ? 'The dark is patient. Your last safe moment still stands.' : 'The dark is patient.', 'death', a); const q = verdictRow(this.game, false); if (q) $('end-actions').before(q);
     }
     private floorButtons() { return [button('PLAY AGAIN', () => reboot('floor'), 'menu-btn primary'), this.game.hung ? button('BACK TO THE GALLERY', () => reboot('gallery'), 'menu-btn') : button('TO THE DRAWING TABLE', () => reboot('editor'), 'menu-btn'), button('LEAVE', () => reboot('home'), 'menu-btn quiet')]; }
     /** The end of a floor somebody drew. Remembers your best time if it is on your shelf. */
     showFloorDone() {
         const g = this.game, f = g.custom!; if (!$('end-screen').hidden) return; g.setPause('victory', true); audio.play('victory'); const s = loadShelf(), code = encode(f), m = s.mine.find(o => o.code === code), t = Math.round(g.run.time), best = m?.best; if (m && (!best || t < best)) { m.best = t; saveShelf(s); }
         this.end('YOU MADE IT OUT', `“${f.name}” by ${f.author}.${best ? t < best ? ' Your best time yet!' : ` Your best is ${this.clock(best)}.` : ''}`, 'victory', this.floorButtons()); if (g.hung) { noteFinish(g.hung, g.run.time); const r = ratingRow(g.hung); if (r) $('end-actions').before(r); }
+    }
+    /** Out, and it is not even late. */
+    showBrief(medal: number, best: boolean) {
+        this.game.setPause('victory', true); const t = mmss(this.game.run.time);
+        this.end('OUT BEFORE THE KETTLE BOILED', `${BRIEF_MEDALS[medal]} ${t}${best ? ', your best yet' : `. Your best is ${mmss(profile.brief.best)}`}. Six floors, three guardians, and the night is still young.`, 'victory', [button('ANOTHER SHORT NIGHT', () => reboot('brief'), 'menu-btn primary'), button('LEAVE', () => reboot('home'), 'menu-btn quiet')]); const q = verdictRow(this.game, true); if (q) $('end-actions').before(q);
     }
     showVictory() {
         this.game.setPause('victory', true); const door = this.game.level.entities.some(e => e.type === 'last-door');

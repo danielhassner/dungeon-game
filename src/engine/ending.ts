@@ -19,7 +19,7 @@ export function standing(g: Game | null): Standing {
 }
 /** Opens in the floor of the last guardian's hall once it has fallen. In the sandbox there is one on the first floor, for the curious. */
 export function placeDoor(g: Game, l: Level, x?: number, y?: number) {
-    if (g.daily || g.custom || l.entities.some(e => e.type === 'last-door') || !(g.isSandbox ? l.depth === 1 : l.depth === FINAL_DEPTH && g.won && !g.ended)) return false;
+    if (g.shut || l.entities.some(e => e.type === 'last-door') || !(g.isSandbox ? l.depth === 1 : l.depth === FINAL_DEPTH && g.won && !g.ended)) return false;
     const st = l.entities.find(e => e.type === 'stairs-down'), s = l.freeSpot(x ?? (st ? st.x - 170 : l.spawnX - 120), y ?? (st ? st.y - 170 : l.spawnY - 120)); l.entities.push({ x: s.x, y: s.y, type: 'last-door', dead: false }); return true;
 }
 export function askDoor(g: Game, e: Entity) {

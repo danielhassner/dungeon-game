@@ -54,6 +54,8 @@ export const FURNITURE: Furniture[] = [
     P('telescope', '🔭', 'Brass telescope', null, 'From Captain Merrow. Three small lights, if you point it right.', { use: 'scope' }),
     P('wheel', '☸️', 'The wheel of the ship that sailed up', null, 'From Captain Merrow. “I know which way I am going now.”'),
     P('nest', '🪺', 'A nest', null, 'For whoever is in the egg.', { use: 'nest' }),
+    P('hushlamp', '🕯️', 'A lamp with a friend in it', null, 'From the Long Night. It sits inside, out of the draught, and holds the flame.', { light: ['#cbbcff', 240] }),
+    P('saucepan', '🥘', 'The hat of honor', null, 'Gold in the Long Night. It is a saucepan. It is the bravest saucepan there has ever been.'),
     P('ribbonpole', '🎏', 'Small ribbon pole', null, 'First prize at the First Petals. It never stops turning.'),
     P('fireflyjar', '🫙', 'The firefly who stayed', null, 'First prize at Firefly Night. The lid is off. Nobody has left.', { light: ['#e8ff8a', 260] }),
     P('bigpumpkin', '🎃', 'Your face, as a pumpkin', null, 'First prize at the Great Pumpkin Roll. A good likeness.', { light: ['#ffb03a', 230] }),

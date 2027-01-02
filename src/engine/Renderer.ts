@@ -27,6 +27,7 @@ import { clampHop, drawThing } from '../render/things';
 import '../render/festival';
 import '../render/paintings';
 import '../render/ship';
+import '../render/town-night';
 import { drawWanderers } from '../render/giants';
 import { profile } from './profile';
 import { backMini, overMini, paintOver, underMini } from '../render/minis';
@@ -151,7 +152,7 @@ export class Renderer {
     private beams(c: CanvasRenderingContext2D, t: number) {
         const { level } = this.game;
         // Strings of little lights between the lantern posts.
-        if (level.town) for (const e of level.entities) if (e.type === 'lantern' && e.next) drawString(c, isoX(e.x, e.y), isoY(e.x, e.y) - 82, isoX(e.next.x, e.next.y), isoY(e.next.x, e.next.y) - 82, t, e.seed);
+        if (level.town) for (const e of level.entities) if (e.type === 'lantern' && e.next) drawString(c, isoX(e.x, e.y), isoY(e.x, e.y) - 82, isoX(e.next.x, e.next.y), isoY(e.next.x, e.next.y) - 82, t, e.seed, !!(e.out || e.next.out));
         for (const e of level.entities) if (e.type === 'lens' && !e.dead && level.fogAt(e.x, e.y)) { const b = trace(level, e), seen = b.points.filter((p, i) => !i || level.fogAt(p.x, p.y) || level.isWall(p.x, p.y)); drawBeam(c, seen.map(p => ({ x: isoX(p.x, p.y), y: isoY(p.x, p.y) - 34 })), t, b.hit); }
     }
     /** Names and speech for small things. */
@@ -347,7 +348,7 @@ export class Renderer {
             case 'crystal': drawCrystal(c, t, !!e.done); this.lights.push([x, y - 30, e.done ? 230 : 95, e.done ? '#8dffe6' : '#b0a4e8', 0.8]); break;
             case 'face': this.shadow(c, 0, 0, 34); drawFace(c, t, !e.used); if (!e.used) this.lights.push([x, y - 40, 150, '#ff9a4a', 0.75]); break;
             case 'waystone': this.shadow(c, 0, 0, 30); drawWaystone(c, t); this.lights.push([x, y - 40, 210, '#ffd98a', 0.95]); break;
-            case 'lantern': drawLantern(c, t, e.seed); this.lights.push([x, y - 30, 210, ['#ffb35a', '#ff8ab0', '#8fd0ff', '#ffe48a'][e.seed % 4], 0.6]); break;
+            case 'lantern': { const q = e.full ? e.out ? 0 : 0.35 + 0.65 * e.glow / e.full : 1, n = g.level.night || 0; drawLantern(c, t, e.seed, q); if (q) this.lights.push([x, y - 30, (210 + n * 15) * q, ['#ffb35a', '#ff8ab0', '#8fd0ff', '#ffe48a'][e.seed % 4], 0.6 + n * 0.3]); if (e.decoy) { c.save(); c.globalAlpha = 0.6 + Math.sin(t * 9) * 0.2; c.strokeStyle = '#e8d8ff'; c.setLineDash([3, 5]); c.beginPath(); c.ellipse(0, 0, 26, 15, 0, 0, 7); c.stroke(); c.restore(); } if (e.out) { c.save(); c.strokeStyle = 'rgba(20,10,30,0.7)'; c.lineWidth = 9; c.beginPath(); c.ellipse(0, 0, 40, 23, 0, 0, 6.3); c.stroke(); c.strokeStyle = '#ffd98a'; c.lineWidth = 5; c.beginPath(); c.ellipse(0, 0, 40, 23, 0, -1.57, -1.57 + 6.283 * (e.stoke || 0)); c.stroke(); c.restore(); this.lights.push([x, y - 20, 90, '#a89aff', 0.5]); } break; }
             case 'statue': c.drawImage(kept(`statue:${e.role}`, 90, 130, 45, 112, 0, 1e9, k => { drawPlinth(k); k.translate(0, -22); k.filter = 'grayscale(1) brightness(1.5) contrast(0.85)'; drawHero(k, { t: 0, walk: 0, moving: false, swing: 0, wind: 0, color: '#c9c3d6', flash: false, boss: false }, { role: e.role, armor: '#a8a2b8', weapon: e.role === 'Forest Warden' ? 'bow' : e.role === 'Runic Initiate' ? 'staff' : 'sword', weaponColor: '#d8d2e2', helm: false }, 0, false, false); k.filter = 'none'; }), -45, -112, 90, 130); this.lights.push([x, y - 40, 110, e.color, 0.7]); break;
             case 'building': case 'house': {
                 // Drawn from its top corner. Turns see-through while you stand behind it.
@@ -463,7 +464,7 @@ export class Renderer {
     private dim = 0;
     private applyLight(cx: number, cy: number, hw: number, hh: number, dt: number) {
         const { lctx: l, light, game: g, ctx: c } = this, b = g.level.biomeAt(g.player.x, g.player.y).light;
-        this.dim += (gloom(g) - this.dim) * (1 - Math.exp(-dt * 3)); const want = g.level.bright ? [226, 222, 216] : [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12 + (({ aurora: [2, 20, 18], heat: [22, 11, 0], embers: [18, 6, 0], snow: [16, 18, 24], storm: [-9, -7, 0], fog: [10, 11, 15], petals: [13, 6, 11],  clear: [6, 7, 12] } as Record<string, number[]>)[g.level.weather]?.[i] || 0) + (g.level.town || g.level.cosy || g.level.giant ? g.level.dawn ? [128, 104, 84][i] : [62, 48, 58][i] : 0)), k = 1 - Math.exp(-dt * 2), fl = g.sky.flash * 120;
+        this.dim += (gloom(g) - this.dim) * (1 - Math.exp(-dt * 3)); const want = g.level.bright ? [226, 222, 216] : [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12 + (({ aurora: [2, 20, 18], heat: [22, 11, 0], embers: [18, 6, 0], snow: [16, 18, 24], storm: [-9, -7, 0], fog: [10, 11, 15], petals: [13, 6, 11],  clear: [6, 7, 12] } as Record<string, number[]>)[g.level.weather]?.[i] || 0) + (g.level.town || g.level.cosy || g.level.giant ? g.level.dawn ? [128, 104, 84][i] : [62, 48, 58][i] * (1 - (g.level.night || 0)) : 0) - (g.level.night || 0) * [44, 40, 20][i]), k = 1 - Math.exp(-dt * 2), fl = g.sky.flash * 120;
         this.ambient = this.ambient.map((v, i) => v + (want[i] - v) * k);
         l.globalCompositeOperation = 'source-over'; l.globalAlpha = 1; l.fillStyle = `rgb(${this.ambient.map(v => Math.min(255, v + fl) | 0).join()})`; l.fillRect(0, 0, light.width, light.height);
         l.globalCompositeOperation = 'lighter'; const s = light.width / (hw * 2);

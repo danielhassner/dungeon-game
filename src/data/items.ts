@@ -174,7 +174,7 @@ const foundAt = (it: Item) => MATERIAL_TIERS[it.name.split(' ')[0]]?.depth || 1;
 const isSkillTreeBook = (it: Item) => it.type === 'spellbook' && !!SPELL_SKILL_TREE[it.id.replace('spellbook_', '')];
 
 /** What the loot tables should lean towards right now. Set by the game before it rolls anything. */
-export const lootMood = { sets: [] as string[], legend: 0 };
+export const lootMood = { sets: [] as string[], legend: 0, /** Above 1 on a short night, when there is no time to find good things slowly. */ haste: 1 };
 
 /** Turns a piece of gear into a legendary: one more bonus, and a named power. */
 export function makeLegendary(it: Item, depth: number, key?: string): Item {
@@ -192,6 +192,7 @@ export function legendaryDrop(depth: number): Item {
 
 /** Random loot worth up to `limit` gold. Better items are favoured the deeper you are. */
 export function getRandomLoot(depth: number, limit: number, count = 1 + Math.floor(rnd() * 2), sandbox = false, bonusAffix = 0): Item[] {
+    if (lootMood.haste > 1) { depth = Math.ceil(depth * lootMood.haste); limit *= lootMood.haste; }
     const items = Object.values(ITEM_POOL).filter(it =>
         it.type !== 'key' && !it.crafted && it.id !== 'start_dagger' && it.price <= limit && (sandbox || (!isSkillTreeBook(it) && foundAt(it) <= depth)));
     // Pieces of a set you have started turn up more often than chance would have it.

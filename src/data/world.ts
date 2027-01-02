@@ -85,9 +85,15 @@ export const ENEMY_DB: Record<string, EnemyDef> = {
     'Lantern Eater': { color: '#5a4a9a', hp: 1.5, spd: 185, dmg: 1.1, size: 1.15, look: 'angler', xp: 1.6, support: 6 },
     'Brood Nest': { color: '#c8b06a', hp: 3, spd: 0, dmg: 0, size: 1.3, look: 'nest', xp: 1.4, gold: 2 },
     'Treasure Imp': { color: '#ff9a4a', hp: 2.4, spd: 330, dmg: 0, size: 0.95, look: 'imp', xp: 2, gold: 12 },
+    // They only come up for the Long Night, or if somebody draws them into a floor.
+    'Hushling': { color: '#4a3f78', hp: 0.8, spd: 165, dmg: 0.6, size: 0.9, look: 'hushling', xp: 0.5, gold: 0 },
+    'Snuffer': { color: '#5f5488', hp: 0.55, spd: 220, dmg: 0.5, size: 0.9, look: 'snuffer', xp: 0.5, gold: 0 },
+    'Tall Quiet': { color: '#3a3160', hp: 3, spd: 120, dmg: 1.3, size: 1.35, look: 'tallquiet', xp: 1.2, gold: 0 },
+    'The Hush': { color: '#2e2650', hp: 20, spd: 75, dmg: 1.6, size: 2.1, look: 'hush', xp: 6, gold: 6 },
 };
 /** Where each monster lives, for the bestiary. */
 export const MONSTER_NOTES: Record<string, string> = {
+    'Hushling': 'It only wants you to lower your voice. And the lamp. And then the other lamp.', 'Snuffer': 'Its nose was made for putting out candles. It has never once been thanked.', 'Tall Quiet': 'You do not hear it arrive. You notice that you have stopped hearing everything else.', 'The Hush': 'All of them, standing very close together, because it is cold down there.',
     'Skeleton': 'Remembers how to swing a sword. Not why.', 'Zombie': 'Sometimes gets back up. Give it a moment.', 'Ogre': 'Slams the ground. Step out of the circle.', 'Magma Ogre': 'Leaves burning ground behind.', 'Slime': 'Splits in two when it dies.', 'Giant Spider': 'Its web pins you in place.',
     'Fire Elemental': 'Freeze it first, then laugh.', 'Frost Golem': 'Slow, heavy, and surprisingly polite about it.', 'Ice Wraith': 'Its shards slow you down.', 'Wraith': 'Drinks your life up close.', 'Void Reaver': 'Appears behind you. Always behind you.', 'Cultist': 'Its bolts weaken your arm.', 'Mimic': 'Not a chest.', 'Gold Golem': 'Worth its weight.', 'Lich': 'Calls the dead. Reach it first.', 'Animated Tome': 'Overdue since the last age.',
     'Plague Rat': 'Never just one.', 'Hydromancer': 'Pushes you around, often into something worse.', 'Clockwork Soldier': 'Charges in straight lines.', 'Scrap Drone': 'Explodes. Run.', 'Chain Fiend': 'Pulls you in. Dodge the chain.', 'Shadow Guard': 'Was loyal once.', 'Banshee': 'Her scream scatters your thoughts.', 'Phantasm': 'Half here.', 'Ghoul': 'Fast when hungry. Always hungry.', 'Earth Golem': 'A hill with opinions.',

@@ -6,9 +6,9 @@ export const SAVE_VERSION = 1;
 const read = (k: string) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 
-/** The daily dungeon has its own slot, so it never replaces your adventure. */
-export type Slot = 'saga' | 'daily';
-const slotKey = (s: Slot) => s === 'daily' ? `${SAVE}_daily` : SAVE;
+/** The daily dungeon and the short night have their own slots, so they never replace your adventure. */
+export type Slot = 'saga' | 'daily' | 'brief';
+const slotKey = (s: Slot) => s === 'saga' ? SAVE : `${SAVE}_${s}`;
 export const loadSave = (slot: Slot = 'saga') => { const s = read(slotKey(slot)); return s && s.version === SAVE_VERSION ? s : null; };
 export const writeSave = (s: unknown, slot: Slot = 'saga') => write(slotKey(slot), s);
 export const clearSave = (slot: Slot = 'saga') => { try { localStorage.removeItem(slotKey(slot)); } catch { /* storage unavailable */ } };

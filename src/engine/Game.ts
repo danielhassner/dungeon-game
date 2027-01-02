@@ -9,7 +9,8 @@ import { QUEST_POOL } from '../data/quests';
 import type { Item, Quest } from '../data/types';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { CLASSES, TWISTS, type Difficulty } from '../data/classes';
-import { BOSSES, ENEMY_DB, FINAL_DEPTH, floorDmg } from '../data/world';
+import { briefMedal } from './brief';
+import { BOSSES, ENEMY_DB, FINAL_DEPTH, floorDmg, pace, setPace } from '../data/world';
 import { PATH_KINDS, pathsTo, type Path } from '../data/paths';
 import { seasonOf, WEATHERS } from '../data/weather';
 import { submit } from '../net/board';
@@ -64,7 +65,7 @@ import { Projectile, type ShotOptions } from './Projectile';
 import { Renderer } from './Renderer';
 import { clearSave, loadRecords, loadSettings, SAVE_VERSION, saveRecords, writeSave, type Slot } from './save';
 
-export interface GameOptions { sandbox?: boolean; color?: string; name?: string; save?: any; classId?: string; difficulty?: string; familiar?: string | null; daily?: DailyInfo; seed?: string; /** Which picture in the gallery this is. */ hung?: string; /** A floor somebody drew in the editor. */ custom?: Floor; /** Start on the first stair, with Glim. */ lesson?: boolean; }
+export interface GameOptions { sandbox?: boolean; color?: string; name?: string; save?: any; classId?: string; difficulty?: string; familiar?: string | null; daily?: DailyInfo; /** Six small floors, for when there is somewhere to be. */ brief?: boolean; seed?: string; /** Which picture in the gallery this is. */ hung?: string; /** A floor somebody drew in the editor. */ custom?: Floor; /** Start on the first stair, with Glim. */ lesson?: boolean; }
 export interface HitOptions {
     spell?: boolean; melee?: boolean; ranged?: boolean; dot?: boolean; quiet?: boolean; /** Dealt by a power, which cannot set off more powers. */ proc?: boolean;
     by?: any; color?: string; knock?: number; angle?: number;
@@ -94,7 +95,8 @@ export class Game {
     time = 0; hitstop = 0; isGameOver = false; won = false;
     run = { kills: 0, gold: 0, time: 0, bosses: 0, embers: 0, /** Whether the Quiet Bell has rung. */ bell: 0 };
     /** How this run was set up. */
-    difficulty: Difficulty; twists: string[] = []; daily: DailyInfo | null = null; seed: string; slot: Slot = 'saga';
+    difficulty: Difficulty; twists: string[] = []; daily: DailyInfo | null = null; seed: string; slot: Slot = 'saga'; /** The fifteen-minute adventure. */ brief = false;
+    /** Closed to everybody from home: no town, no rivals, no giants. */ get shut() { return !!this.daily || !!this.custom || this.brief; }
     /** Boons waiting to be chosen, rerolls left, and the deepest floor that has already paid out. */
     pendingBoons = 0; rerolls = 0; deepest = 0;
     /** Set while you are in Lanternrest: where the dungeon is waiting. */
@@ -132,6 +134,7 @@ export class Game {
         this.fx.shakeEnabled = loadSettings().shake;
         this.custom = opts.custom || null; this.hung = opts.hung || null; this.isSandbox = opts.save ? opts.save.sandbox : !!opts.sandbox || !!opts.custom; audio.onSong = id => { if (!profile.songs.includes(id)) profile.songs.push(id); };
         this.daily = opts.save ? opts.save.daily || null : opts.daily || null; if (this.daily) { this.slot = 'daily'; this.twists = this.daily.twists; }
+        this.brief = opts.save ? !!opts.save.brief : !!opts.brief; setPace(this.brief); lootMood.haste = pace.loot; if (this.brief) this.slot = 'brief';
         this.difficulty = difficultyOf(this.daily ? 'normal' : opts.save ? opts.save.difficulty : opts.difficulty);
         this.seed = this.daily?.seed || opts.save?.seed || opts.seed || newSeed();
         (window as any).game = this;
@@ -148,14 +151,14 @@ export class Game {
             this.pendingBoons = s.pendingBoons || 0; this.rerolls = s.rerolls || 0; this.deepest = s.deepest || s.currentDepth; this.time = this.run.time;
             this.usedNames = new Set(s.usedNames); this.currentDepth = s.currentDepth;
             for (const l of s.levels) this.levels.set(l.depth, Level.deserialize(l));
-            this.pouch = s.pouch || {}; this.townUsed = s.townUsed || {}; this.meal = s.meal || null; if (!this.daily) this.levels.forEach(haven.placeWaystone);
+            this.pouch = s.pouch || {}; this.townUsed = s.townUsed || {}; this.meal = s.meal || null; if (!this.shut) this.levels.forEach(haven.placeWaystone);
             this.rival = s.rival || rivals.pickRival(this); this.ended = !!s.ended; const end = this.levels.get(FINAL_DEPTH); if (end) ending.placeDoor(this, end);
             this.level = this.levels.get(this.currentDepth)!; this.floorRules();
             this.log('Your saga continues...');
         } else {
             this.hero = this.player = Player.hero(0, 0, opts.color || '#f39c12', opts.name || 'The Traveler', this.daily?.classId || opts.classId, this.daily ? {} : profile.perks, this.daily ? null : opts.familiar);
             if (!this.daily) { this.gold += 75 * (profile.perks.purse || 0); this.skillPoints += profile.perks.insight || 0; }
-            this.rerolls = 1 + (this.daily ? 0 : profile.perks.foresight || 0); this.count('runs');
+            this.rerolls = 1 + (this.daily ? 0 : profile.perks.foresight || 0); this.count('runs'); if (this.brief) { profile.brief.runs++; this.pendingBoons++; this.skillPoints += 2; this.hero.addItem({ ...ITEM_POOL['health_potion'] }); }
             this.log(`${CLASSES[this.hero.classId].icon} ${CLASSES[this.hero.classId].name}. ${CLASSES[this.hero.classId].story}`); this.log('You descend into the dark...');
             this.rival = rivals.pickRival(this); errands.startGifts(this); if (!this.isSandbox) profile.nest.pets.forEach(p => { p.fed = p.played = -1; });
             const taught = !!opts.lesson && !this.isSandbox && !this.daily; if (this.custom) this.enterCustom(this.custom); else if (taught) startLesson(this); else this.enterLevel(1, true);
@@ -169,7 +172,7 @@ export class Game {
         postman(this); this.refreshLists(); this.updateMood(); this.pet = journey.newPet(this.hero); this.buddy = pets.newBuddy(this); kitchen.reseason(this);
         this.level.updateFog(this.player.x, this.player.y);
         // Once somebody lives in Lanternrest, that is where you wake up.
-        if (opts.save?.town) { [this.player.x, this.player.y] = opts.save.town; haven.visitTown(this, true); } else if (!opts.save && !this.daily && !this.isSandbox && !this.lesson && profile.folk.length) haven.visitTown(this);
+        if (opts.save?.town) { [this.player.x, this.player.y] = opts.save.town; haven.visitTown(this, true); } else if (!opts.save && !this.shut && !this.isSandbox && !this.lesson && profile.folk.length) haven.visitTown(this);
         this.bindKeys();
         window.addEventListener('pagehide', () => { if (this.isSafe()) this.save(); });
     }
@@ -495,14 +498,14 @@ export class Game {
     }
     private updateRecords() {
         if (this.isSandbox) return;
-        profile.stats.deepest = Math.max(profile.stats.deepest, this.currentDepth);
+        if (!this.brief) profile.stats.deepest = Math.max(profile.stats.deepest, this.currentDepth);
         if (this.daily) {
             const b = profile.daily[this.daily.date], now = { floor: this.deepest || 1, kills: this.run.kills, bosses: this.run.bosses, time: Math.round(this.run.time), classId: this.hero.classId };
             if (!b || scoreOf(now) > scoreOf({ ...b, bosses: b.bosses || 0, time: b.time ?? 3600 })) { profile.daily[this.daily.date] = now; void submit(this.daily.date); }
         }
         saveProfile();
         const r = loadRecords();
-        saveRecords({ depth: Math.max(r.depth, this.currentDepth), kills: Math.max(r.kills, this.run.kills), victories: r.victories });
+        if (!this.brief) saveRecords({ depth: Math.max(r.depth, this.currentDepth), kills: Math.max(r.kills, this.run.kills), victories: r.victories });
     }
 
     // ── Monsters ───────────────────────────────────────────────────────────
@@ -559,7 +562,7 @@ export class Game {
         this.trackQuest('kill', (def.quest || e.enemyType!).toLowerCase());
         if (melee) this.trackQuest('melee');
 
-        const xp = Math.round((e.summoned || e.isSmall ? 30 : 110) * (def.xp || 1) * (e.elite ? 2 : 1) * (boss ? 10 : 1) * (1 + d * 0.05) * rules.xp);
+        const xp = Math.round((e.summoned || e.isSmall ? 30 : 110) * (def.xp || 1) * (e.elite ? 2 : 1) * (boss ? 10 : 1) * (1 + d * 0.05) * rules.xp * pace.xp);
         this.roster.forEach(c => c.gainXp(xp, this));
         fx.text(e.x, e.y, `+${xp} XP`, '#9fc6ff', 13, 95);
 
@@ -606,6 +609,7 @@ export class Game {
         this.ui.toast(`${e.enemyType} is slain`, 'boss');
         if (this.custom && !this.trial && !this.level.entities.some(o => o.type === 'stairs-down')) this.fx.after(2.2, () => this.ui.showFloorDone());
         if (this.currentDepth === FINAL_DEPTH && !this.won && !this.trial && !this.custom) {
+            if (this.brief) { this.won = true; const m = briefMedal(this.run.time), b = profile.brief; b.wins++; const first = !b.best || this.run.time < b.best; if (first) b.best = this.run.time; this.gainEmbers(20 + m * 8); clearSave('brief'); saveProfile(); this.fx.after(2.6, () => this.ui.showBrief(m, first)); return; }
             this.won = true; this.count('wins'); this.gainEmbers(40);
             if (!this.isSandbox) { const r = loadRecords(); saveRecords({ ...r, victories: r.victories + 1 }); }
             this.fx.after(1.6, () => { if (ending.placeDoor(this, this.level, e.x, e.y)) { audio.play('door'); this.fx.kick(8); } });
@@ -824,7 +828,7 @@ export class Game {
             journey.setLootMood(this); if (this.daily) { lootMood.sets = []; lootMood.legend = 0; }
             const way = path || pathsTo(this.seed, d)[0];
             this.levels.set(d, seeded(`${this.seed}:${d}:${way.kind}:${way.biome}`, () => { const omen = this.isSandbox ? null : journey.rollOmen(d); this.floorRules(d, { path: way, weather: way.weather }, omen); const l = new Level(d, { sandbox: this.isSandbox, companion: () => this.rollCompanion(), path: way }); l.omen = omen; return l; }));
-            if (!this.daily) { const l = this.levels.get(d)!; haven.placeWaystone(l); rivals.placeRival(this, l); errands.placeKeepsake(this, l); haven.newFaces(this, l); pets.layEgg(this, l); kitchen.sow(this, l); tieRope(this, l); }
+            if (!this.daily) { const l = this.levels.get(d)!; haven.newFaces(this, l); pets.layEgg(this, l); kitchen.sow(this, l); if (!this.brief) { haven.placeWaystone(l); rivals.placeRival(this, l); errands.placeKeepsake(this, l); tieRope(this, l); } }
             deliver(this, this.levels.get(d)!);
             // The dungeon notices when you bring friends.
             const n = this.party.length; if (n) for (const e of this.levels.get(d)!.entities) if (e.type === 'enemy') { const k = 1 + n * (e.boss !== undefined ? 0.24 : 0.3); e.hp = Math.round(e.hp! * k); e.maxHp = Math.round(e.maxHp! * k); }
@@ -988,12 +992,12 @@ export class Game {
     serialize() {
         return {
             version: SAVE_VERSION, savedAt: Date.now(), sandbox: this.isSandbox, currentDepth: this.currentDepth, gold: this.gold, skillPoints: this.skillPoints, quest: this.quest,
-            difficulty: this.difficulty.id, daily: this.daily, seed: this.seed, pendingBoons: this.pendingBoons, rerolls: this.rerolls, deepest: this.deepest,
+            difficulty: this.difficulty.id, daily: this.daily, brief: this.brief, seed: this.seed, pendingBoons: this.pendingBoons, rerolls: this.rerolls, deepest: this.deepest,
             rival: this.rival, ended: this.ended, pouch: this.pouch, townUsed: this.townUsed, meal: this.meal, town: this.town ? [this.town.x, this.town.y] : null,
             hero: this.hero.serialize(), party: this.party.map(p => p.serialize()), controlled: this.roster.indexOf(this.player),
             run: this.run, won: this.won, usedNames: [...this.usedNames], levels: [...this.levels.values()].map(l => l.serialize())
         };
     }
     /** Sandbox runs never touch the saved adventure. */
-    save() { if (this.isGameOver || this.player.air > 0 || this.isSandbox || !this.quest || this.trial) return false; saveProfile(); const ok = writeSave(this.serialize(), this.slot); if (!ok) this.log('Could not save: browser storage is full or blocked.'); return ok; }
+    save() { if (this.isGameOver || this.player.air > 0 || this.isSandbox || !this.quest || this.trial || this.brief && this.won) return false; saveProfile(); const ok = writeSave(this.serialize(), this.slot); if (!ok) this.log('Could not save: browser storage is full or blocked.'); return ok; }
 }

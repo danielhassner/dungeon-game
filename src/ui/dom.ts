@@ -46,4 +46,4 @@ export function confirmBox(text: string, yes: string, run: () => void) {
 }
 
 /** Restarts the page into a fresh state: the simplest way to guarantee nothing leaks between runs. */
-export function reboot(action: 'home' | 'load' | 'new' | 'editor' | 'floor' | 'gallery') { try { sessionStorage.setItem('boot', action); } catch { /* storage unavailable */ } location.reload(); }
+export function reboot(action: 'home' | 'load' | 'brief' | 'brief-load' | 'new' | 'editor' | 'floor' | 'gallery') { try { sessionStorage.setItem('boot', action); } catch { /* storage unavailable */ } location.reload(); }

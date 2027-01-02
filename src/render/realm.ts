@@ -175,13 +175,13 @@ export function drawBuilding(c: C, id: string, w: number, h: number, t: number) 
     }
     c.globalAlpha = 1; c.strokeStyle = INK;
 }
-export function drawLantern(c: C, t: number, seed: number) {
-    const col = ['#ffb35a', '#ff8ab0', '#8fd0ff', '#ffe48a'][seed % 4]; c.lineWidth = 1.6; c.strokeStyle = INK; ell(c, 0, 0, 8, 4, '#4a3a34', true); c.fillStyle = '#5a4034'; c.fillRect(-2.6, -84, 5.2, 84); c.strokeRect(-2.6, -84, 5.2, 84); const q = Math.sin(t * 1.5 + seed) * 1.6; ell(c, q, -72, 9.5, 12, col, true); c.fillStyle = '#5a4034'; c.fillRect(q - 5, -86, 10, 4); c.fillRect(q - 4, -61, 8, 3); c.save(); c.globalCompositeOperation = 'lighter'; drawGlow(c, q, -72, 48, col, 0.85); c.restore();
+export function drawLantern(c: C, t: number, seed: number, lit = 1) {
+    const col = lit ? ['#ffb35a', '#ff8ab0', '#8fd0ff', '#ffe48a'][seed % 4] : '#3c3654'; c.lineWidth = 1.6; c.strokeStyle = INK; ell(c, 0, 0, 8, 4, '#4a3a34', true); c.fillStyle = '#5a4034'; c.fillRect(-2.6, -84, 5.2, 84); c.strokeRect(-2.6, -84, 5.2, 84); const q = Math.sin(t * 1.5 + seed) * 1.6; ell(c, q, -72, 9.5, 12, col, true); c.fillStyle = '#5a4034'; c.fillRect(q - 5, -86, 10, 4); c.fillRect(q - 4, -61, 8, 3); if (!lit) { c.globalAlpha *= 0.5; for (let i = 0; i < 3; i++) { const u = (t * 0.4 + i / 3) % 1; ell(c, q + Math.sin(u * 6 + i) * 6, -88 - u * 34, 2 + u * 5, 2 + u * 4, '#8a84a8'); } return; } c.save(); c.globalCompositeOperation = 'lighter'; drawGlow(c, q, -72, 48 * (0.5 + lit * 0.5), col, 0.85 * lit); c.restore();
 }
 /** A sagging line of little lights between two posts, in screen space. */
-export function drawString(c: C, x1: number, y1: number, x2: number, y2: number, t: number, seed: number) {
+export function drawString(c: C, x1: number, y1: number, x2: number, y2: number, t: number, seed: number, off = false) {
     c.strokeStyle = 'rgba(40,26,34,0.8)'; c.lineWidth = 1.4; const mx = (x1 + x2) / 2, my = (y1 + y2) / 2 + 26 + Math.sin(t + seed) * 2; c.beginPath(); c.moveTo(x1, y1); c.quadraticCurveTo(mx, my, x2, y2); c.stroke();
-    for (let i = 1; i < 6; i++) { const f = i / 6, g = 1 - f, x = g * g * x1 + 2 * g * f * mx + f * f * x2, y = g * g * y1 + 2 * g * f * my + f * f * y2, col = ['#ffd98a', '#ff9ac6', '#a5e4ff', '#c8ffb0'][(i + seed) % 4]; ell(c, x, y + 4, 3, 3.8, col); drawGlow(c, x, y + 4, 19, col, 0.6 + Math.sin(t * 2 + i + seed) * 0.15); }
+    for (let i = 1; i < 6; i++) { const f = i / 6, g = 1 - f, x = g * g * x1 + 2 * g * f * mx + f * f * x2, y = g * g * y1 + 2 * g * f * my + f * f * y2, col = ['#ffd98a', '#ff9ac6', '#a5e4ff', '#c8ffb0'][(i + seed) % 4]; ell(c, x, y + 4, 3, 3.8, off ? '#3c3654' : col); if (!off) drawGlow(c, x, y + 4, 19, col, 0.6 + Math.sin(t * 2 + i + seed) * 0.15); }
 }
 export function drawPlinth(c: C) { c.lineWidth = 1.7; c.strokeStyle = INK; ell(c, 0, 2, 25, 11, '#6a6478', true); c.fillStyle = '#8a849c'; c.beginPath(); c.moveTo(-21, -22); c.lineTo(-22, 1); c.ellipse(0, 1, 22, 9, 0, Math.PI, 0, true); c.lineTo(21, -22); c.closePath(); c.fill(); c.stroke(); ell(c, 0, -22, 21, 8.5, '#b5afc6', true); c.fillStyle = '#ffd98a'; c.fillRect(-10, -9, 20, 8); c.strokeRect(-10, -9, 20, 8); }
 

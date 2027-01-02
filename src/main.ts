@@ -8,6 +8,7 @@ import { MELEE_ABILITY_DB } from './data/skills';
 import { audio } from './engine/Audio';
 import { Game, type GameOptions } from './engine/Game';
 import { clearSave, loadRecords, loadSave, loadSettings } from './engine/save';
+import { BRIEF_MEDALS, briefMedal, mmss } from './engine/brief';
 import { Pads } from './engine/Pads';
 import { buyClass, dailyFor, profile, saveProfile } from './engine/profile';
 import { drawFamiliar } from './render/fantasy';
@@ -29,7 +30,7 @@ audio.settings = { master, music, sfx };
 for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => audio.unlock());
 document.addEventListener('visibilitychange', () => { if (document.hidden) document.title = 'The dungeon waits...'; else document.title = "Baldur's Gate: Forbidden Dungeon"; });
 
-let game: Game | null = null, sandbox = false, color = '#f39c12', classId = 'wanderer', difficulty = 'normal';
+let game: Game | null = null, sandbox = false, brief = false, color = '#f39c12', classId = 'wanderer', difficulty = 'normal';
 
 // ── Starting a run ─────────────────────────────────────────────────────────
 async function launch(opts: GameOptions) {
@@ -43,10 +44,11 @@ function drawHome() {
     $('load-btn').hidden = $('quit-btn').hidden = !s;
     if (s) $('save-info').textContent = `${s.hero.name} · level ${s.hero.level} · floor ${s.currentDepth}`;
     $('records').textContent = [r.depth ? `Deepest floor ${r.depth} · Most kills ${r.kills}${r.victories ? ` · Victories ${r.victories}` : ''}` : '', profile.embers ? `🔥 ${profile.embers} embers` : '', profile.folk.length ? `🏮 ${profile.folk.length} in Lanternrest` : ''].filter(Boolean).join(' · ');
+    const short = loadSave('brief'), b = profile.brief; $('brief-info').textContent = short ? `in progress · floor ${short.currentDepth} of 6` : b.best ? `best ${BRIEF_MEDALS[briefMedal(b.best)]} ${mmss(b.best)}` : 'a whole adventure in 15 minutes';
     const d = dailyFor(), best = profile.daily[d.date], going = loadSave('daily')?.daily?.date === d.date;
     $('daily-info').textContent = `${CLASSES[d.classId].name} · ${d.twists.map(t => TWISTS[t].name).join(' + ')}${going ? ' · in progress' : best ? ` · best: floor ${best.floor}` : ''}`;
 }
-const showPicker = (isSandbox: boolean) => { sandbox = isSandbox; const fresh = !profile.taught && profile.stats.runs < 1; $('lesson-row').hidden = isSandbox; $<HTMLInputElement>('lesson-box').checked = fresh; $<HTMLDetailsElement>('more-choices').open = !fresh || isSandbox; $('home-view').hidden = true; $('color-picker-overlay').hidden = false; setColor(CLASSES[classId].color); drawWheel(); drawCreator(); };
+const showPicker = (isSandbox: boolean, short = false) => { sandbox = isSandbox; brief = short; const fresh = !profile.taught && profile.stats.runs < 1; $('lesson-row').hidden = isSandbox || short; $<HTMLInputElement>('lesson-box').checked = fresh; $<HTMLDetailsElement>('more-choices').open = !fresh || isSandbox; $('home-view').hidden = true; $('color-picker-overlay').hidden = false; setColor(CLASSES[classId].color); drawWheel(); drawCreator(); };
 
 // ── Hero creation ──────────────────────────────────────────────────────────
 function drawCreator() {
@@ -65,6 +67,7 @@ function drawCreator() {
 }
 
 $('start-btn').onclick = () => { if (loadSave()) confirmBox('Starting a new adventure replaces the saga you have saved.', 'Start over', () => showPicker(false)); else showPicker(false); };
+$('brief-btn').onclick = () => { const s = loadSave('brief'); if (s) void launch({ save: s }); else showPicker(false, true); };
 $('sandbox-btn').onclick = () => showPicker(true);
 // ── Floors people draw ─────────────────────────────────────────────────────
 const playFloor = (custom: Floor, id: string, hung?: string) => { try { sessionStorage.setItem('floor', JSON.stringify([encode(custom), id, hung || null])); } catch { /* storage unavailable */ } if (hung) notePlay(hung); void launch({ custom, hung, classId: id, color: CLASSES[id].color, name: 'The Traveler' }); };
@@ -82,7 +85,7 @@ $('quit-btn').onclick = () => confirmBox('Abandon your saved saga? It cannot be 
 $('color-back-btn').onclick = () => { $('color-picker-overlay').hidden = true; $('home-view').hidden = false; };
 $('color-confirm-btn').onclick = () => {
     if (!sandbox && !profile.classes.includes(classId)) { if (buyClass(classId)) { audio.play('boon'); drawCreator(); } else audio.play('deny'); return; }
-    void launch({ sandbox, lesson: !sandbox && $<HTMLInputElement>('lesson-box').checked, color, classId, difficulty, familiar: profile.familiar, seed: $<HTMLInputElement>('seed-input').value.trim() || undefined, name: $<HTMLInputElement>('hero-name').value.trim() });
+    void launch({ sandbox, brief, lesson: !sandbox && !brief && $<HTMLInputElement>('lesson-box').checked, color, classId, difficulty, familiar: profile.familiar, seed: $<HTMLInputElement>('seed-input').value.trim() || undefined, name: $<HTMLInputElement>('hero-name').value.trim() });
 };
 $('hero-name').onkeydown = e => { if (e.key === 'Enter') $('color-confirm-btn').click(); };
 
@@ -148,6 +151,6 @@ for (let i = 0; i < 26; i++) { const m = el('i'); m.style.cssText = `left:${Math
 drawHome();
 let boot: string | null = null; try { boot = sessionStorage.getItem('boot'); sessionStorage.removeItem('boot'); } catch { /* storage unavailable */ }
 const sent = /^#floor=(.+)$/.exec(location.hash)?.[1]; if (sent) try { history.replaceState(null, '', location.pathname + location.search); } catch { /* not ours to change */ }
-if (boot === 'load') $('load-btn').click(); else if (boot === 'new') showPicker(false); else if (boot === 'editor') openEditor(); else if (boot === 'floor') { let f: Floor | null = null, id = 'warrior', hung: string | undefined; try { const [c, k, h] = JSON.parse(sessionStorage.getItem('floor') || '[]'); f = decode(c); if (CLASSES[k]) id = k; if (typeof h === 'string') hung = h; } catch { /* nothing to replay */ } if (f) playFloor(f, id, hung); } else if (boot === 'gallery') { let id: string | undefined; try { id = JSON.parse(sessionStorage.getItem('floor') || '[]')[1]; } catch { /* no matter */ } openGallery(id); } else if (sent) openEditor(sent);
+if (boot === 'load') $('load-btn').click(); else if (boot === 'brief-load') $('brief-btn').click(); else if (boot === 'brief') showPicker(false, true); else if (boot === 'new') showPicker(false); else if (boot === 'editor') openEditor(); else if (boot === 'floor') { let f: Floor | null = null, id = 'warrior', hung: string | undefined; try { const [c, k, h] = JSON.parse(sessionStorage.getItem('floor') || '[]'); f = decode(c); if (CLASSES[k]) id = k; if (typeof h === 'string') hung = h; } catch { /* nothing to replay */ } if (f) playFloor(f, id, hung); } else if (boot === 'gallery') { let id: string | undefined; try { id = JSON.parse(sessionStorage.getItem('floor') || '[]')[1]; } catch { /* no matter */ } openGallery(id); } else if (sent) openEditor(sent);
 // The door has a song of its own. It starts with your first click, because browsers insist.
 if (!game) audio.setTheme('title');

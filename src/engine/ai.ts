@@ -1,3 +1,4 @@
+import { stalk } from './siege';
 import { bite, BOSSES, ELITES, ENEMY_DB, floorDmg } from '../data/world';
 import { ROLE_COMBAT } from '../data/companions';
 import { SPELL_DB } from '../data/spells';
@@ -47,7 +48,7 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
     if (e.dead) return;
     e.moving = false;
     if (e.petrifiedTimer > 0) { e.windup = 0; return; }
-    const { level } = game;
+    const { level } = game; if (e.shade && stalk(game, e, dt)) return;
 
     // Nearest member of the party (or summon). Vanguards draw attention to themselves.
     let target: any = null, td = Infinity;

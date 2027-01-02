@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEEDS, HUNTERS, inPattern, LANDMARKS, landmarkFor, PLANS, STAGES, TRAPS } from '../src/data/depths';
 import { BIOME_DB, ENEMY_DB, MONSTER_NOTES, WILDS } from '../src/data/world';
 import { TILE } from '../src/engine/iso';
-import { AIR, FLOOR, Level } from '../src/engine/Level';
+import { AIR, DOOR, FLOOR, Level } from '../src/engine/Level';
 import { bridge } from '../src/engine/plans';
 import { seeded } from '../src/engine/rng';
 
@@ -15,6 +15,7 @@ describe('the shape of the dungeon', () => {
     it('builds planks over the split', () => { const split = floors.filter(l => l.plan === 'chasm'); expect(split.length).toBeGreaterThan(10); let n = 0; for (const l of split) for (let y = 2; y < l.width - 2; y++) for (let x = 2; x < l.width - 2; x++) if (bridge(l, x, y)) { n++; expect(l.tiles[y][x]).toBe(FLOOR); } expect(n).toBeGreaterThan(split.length); expect(split.every(l => l.tiles.some(r => r.includes(AIR)))).toBe(true); });
 });
 describe('what is in it', () => {
+    it('leaves no monster where nobody can get at it', () => { for (const l of floors) { const f = walk(l), shut = l.tiles.some(r => r.includes(DOOR)); for (const e of l.entities) if (e.type === 'enemy' && !e.hidden && !e.sky && !shut) expect(f[at(l, e)], `${e.enemyType} on a ${l.plan}, floor ${l.depth}`).toBeGreaterThanOrEqual(0); } });
     it('has a great place for every land, with a picture and something to do', () => { for (const b of WILDS) expect(landmarkFor(b), b).toBeTruthy(); for (const m of LANDMARKS) { expect(BIOME_DB[m.biome]).toBeDefined(); expect(m.acts.length).toBeGreaterThan(0); } });
     it('lets you walk up to it', () => { let n = 0; for (const l of floors) { const f = walk(l), e = l.entities.find(o => o.use === 'landmark'); if (!e) continue; n++; for (const [x, y] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) expect(f[at(l, e) + x + y * l.width]).toBeGreaterThanOrEqual(0); } expect(n).toBeGreaterThan(160); });
     it('only asks for errands that can be done', () => {

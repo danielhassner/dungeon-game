@@ -35,7 +35,7 @@ export class Level {
     /** Rift arenas are not part of the stairs, and are never saved. */
     trial = false;
     /** Lanternrest: no walls, no monsters, no darkness. */
-    town = false; /** Since the true ending, it is morning there. */ dawn = false; /** Inside your own house. */ indoors = false; /** A room with a roof and a light on, away from home. */ cosy = false; /** What the trees are doing, in places that do not get it from the floor number. */ season = ''; /** Inside a picture: the color of the paper, and whether there is any such thing as dark. */ paper = ''; bright = false; /** Whose back this is. */ giant = ''; /** The post has been. */ mail = false;
+    /** 0 is an ordinary evening. 1 is the Long Night. */ night?: number; town = false; /** Since the true ending, it is morning there. */ dawn = false; /** Inside your own house. */ indoors = false; /** A room with a roof and a light on, away from home. */ cosy = false; /** What the trees are doing, in places that do not get it from the floor number. */ season = ''; /** Inside a picture: the color of the paper, and whether there is any such thing as dark. */ paper = ''; bright = false; /** Whose back this is. */ giant = ''; /** The post has been. */ mail = false;
     /** Ruins: tiles that swap with the sky when a lever is pulled, and bridges that are not there yet. */
     swaps?: [number, number][]; grows?: Record<string, [number, number][]>;
     /** The way down that led here, and what falls from its sky. */
@@ -377,7 +377,7 @@ export class Level {
         // Merchant, rescued wanderer, shrine and fountain each get their own room where possible.
         const shop = shuffled[0] || start, ms = spot(shop) || { tx: start.cx + 1, ty: start.cy };
         this.spawnMerchant(ms.tx, ms.ty, opts.sandbox);
-        if (d > 1 && opts.companion && rnd() < 0.75) {
+        if ((d > 1 || pace.brief) && opts.companion && rnd() < (pace.brief ? 1 : 0.75)) {
             const c = opts.companion(), s = c && spot(shuffled[1] || shop);
             if (c && s) this.entities.push({ ...c, x: s.x, y: s.y });
         }

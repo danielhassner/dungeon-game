@@ -15,7 +15,7 @@ const lent: Record<string, Bond> = {};
 export function bondOf(g: Game, id: string): Bond { const all = g.isSandbox ? lent : profile.rivals; return all[id] ||= { regard: 0, met: 0, friend: false, duels: 0 }; }
 export const friends = (g: Game): Rival[] => RIVALS.filter(r => g.isSandbox ? true : profile.rivals[r.id]?.friend);
 /** Somebody you have not won over yet, if there is anybody left. The same seed meets the same person. */
-export function pickRival(g: Game): RivalRun | null { if (g.daily || g.custom) return null; const left = RIVALS.filter(r => !profile.rivals[r.id]?.friend), pool = left.length ? left : RIVALS; return { id: seeded(`${g.seed}:rival`, () => pick(pool)).id, race: null, drank: false, gave: false }; }
+export function pickRival(g: Game): RivalRun | null { if (g.shut) return null; const left = RIVALS.filter(r => !profile.rivals[r.id]?.friend), pool = left.length ? left : RIVALS; return { id: seeded(`${g.seed}:rival`, () => pick(pool)).id, race: null, drank: false, gave: false }; }
 const warm = (g: Game, r: Rival, n: number, x: number, y: number) => { const b = bondOf(g, r.id); b.regard = Math.min(FRIEND_AT, b.regard + n); g.fx.text(x, y, '♥'.repeat(n), '#ff9ac0', 20, 110); g.fx.spray(x, y, '#ff9ac0', 10, 130); if (!g.isSandbox) saveProfile(); };
 export const say = (e: Entity, s: string, t = 4.2) => { e.say = s; e.sayTimer = t; };
 
@@ -34,7 +34,7 @@ export function placeRival(g: Game, l: Level) {
 }
 /** A friend keeps their promise: on a guardian's floor, one of them is waiting at the stairs. */
 export function friendArrives(g: Game) {
-    const f = friends(g); if (!f.length || g.daily || g.custom || g.isSandbox || !isBossDepth(g.currentDepth) || g.level.entities.some(e => e.type === 'champion')) return; const r = pick(f), p = g.player, s = g.level.freeSpot(p.x - 60, p.y + 30), e = champion(g, s.x, s.y, { rival: r }, { ally: true, met: true });
+    const f = friends(g); if (!f.length || g.shut || g.isSandbox || !isBossDepth(g.currentDepth) || g.level.entities.some(e => e.type === 'champion')) return; const r = pick(f), p = g.player, s = g.level.freeSpot(p.x - 60, p.y + 30), e = champion(g, s.x, s.y, { rival: r }, { ally: true, met: true });
     g.fx.after(1.2, () => { say(e, pick(r.ally)); g.ui.toast(`${r.icon} ${r.name} came`, '', 'They said they would'); audio.play('boon'); });
 }
 
