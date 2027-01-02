@@ -1,3 +1,6 @@
+import { drawGuard, drawMosaic, drawPlanks, drawShafts, drawTurn, drawWallDress, trapBody, trapFloor, wallDress } from '../render/depths';
+import { gloom } from './depths';
+import { bridge } from './plans';
 import { drawChild, drawDeco, drawKeepsake, drawKite, drawLamp, drawLastDoor, drawPrize, drawSign, drawSteed, drawUpdraft, SADDLE } from '../render/steeds';
 import { drawAsleep, drawBeacon, drawCourse, drawFishing, drawGate, drawHoard, drawJetty, drawLever, drawSkipper, drawWindpost } from '../render/isles';
 import { drawFurniture, drawRug } from '../render/home';
@@ -110,7 +113,7 @@ export class Renderer {
             if (!level.paper) drawMotes(c, BIOME_DB[biome].decor, cx, cy, hw, hh, t);
         }
 
-        this.beams(c, t);
+        this.beams(c, t); if (this.fancy) drawShafts(c, level, t, seen);
         c.globalCompositeOperation = 'lighter';
         for (const i of this.list) if (i.k === 3) { const f = 0.75 + Math.sin(t * 11 + i.ref.seed * 7) * 0.12; drawGlow(c, i.x, i.y - 8, 46, BIOME_DB[level.biomeMap[i.ref.y][i.ref.x]].light, 0.5 * f); }
         g.projectiles.forEach(p => this.projectile(c, p));
@@ -191,8 +194,9 @@ export class Renderer {
                 if (f === 2 && hz === HAZARD.lava && Math.random() < dt * 0.35 && !this.game.isPaused) this.game.fx.sparks.push({ x: (x + Math.random()) * TILE, y: (y + Math.random()) * TILE, z: 1, vx: 0, vy: 0, vz: 70, life: 1.1, max: 1.1, size: 3, color: '#ffb13a', grav: 20, glow: true });
                 continue;
             }
-            const p = grows[i]; if (p) { const px = isoX(p.x, p.y), py = isoY(p.x, p.y); this.list.push({ d: p.x + p.y, k: 4, x: px, y: py, ref: { p, v } }); if (f === 2 && p.glow && !(dark && p.kind === 'candles')) this.lights.push([px, py - 14, p.r!, p.glow, 0.6]); }
+            const plank = level.plan === 'chasm' || level.plan === 'well' ? bridge(level, x, y) : 0, p = plank ? null : grows[i]; if (p) { const px = isoX(p.x, p.y), py = isoY(p.x, p.y); this.list.push({ d: p.x + p.y, k: 4, x: px, y: py, ref: { p, v } }); if (f === 2 && p.glow && !(dark && p.kind === 'candles')) this.lights.push([px, py - 14, p.r!, p.glow, 0.6]); }
             c.drawImage(set.floors[(level.indoors || level.cosy) && level.biomeMap[y][x] === 'library' ? floorVariant(x, y) % PLAIN : floorVariant(x, y)], sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H); if (season) c.drawImage(seasonTile(season, level.weather, x, y), sx - TILE_W / 2, sy - 0.75, TILE_W, TILE_H);
+            if (plank) { c.save(); c.translate(sx, sy); this.iso(c); drawPlanks(c, plank, x, y); c.restore(); }
             // Contact shadow where a wall stands behind this tile.
             const n = back(x, y - 1), w = back(x - 1, y);
             if (n || w) { c.save(); c.translate(sx, sy); this.iso(c); c.fillStyle = 'rgba(0,0,0,0.3)'; if (n) c.fillRect(0, 0, TILE, 15); if (w) c.fillRect(0, 0, 15, TILE); c.restore(); }
@@ -214,7 +218,10 @@ export class Renderer {
             c.save(); c.translate(d.x, d.y); c.rotate(d.rot); c.globalAlpha = 0.38; c.fillStyle = shade(d.color, 0.55);
             c.beginPath(); c.ellipse(0, 0, d.r, d.r * 0.7, 0, 0, 7); c.fill(); for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(Math.cos(i * 1.4) * d.r * 1.25, Math.sin(i * 1.4) * d.r, d.r * 0.2, 0, 7); c.fill(); } c.restore();
         }
+        for (const e of level.entities) if (e.rugR && (level.fogAt(e.x, e.y + TILE) && seen(isoX(e.x, e.y), isoY(e.x, e.y), 300))) drawMosaic(c, e, BIOME_DB[level.biomeMap[Math.floor(e.y / TILE)][Math.floor(e.x / TILE)]].accent, t);
+        drawTurn(c, g, t);
         for (const e of level.entities) if (!e.dead && vis(e)) {
+            if (e.type === 'trap') { trapFloor(c, e, t, g); continue; } if (e.enemyType === 'Bulwark') drawGuard(c, e, g.time);
             if (e.type === 'spikes') {
                 c.fillStyle = 'rgba(10,8,14,0.75)'; c.fillRect(e.x - 27, e.y - 27, 54, 54); c.strokeStyle = e.phase > 1.6 ? '#c0564a' : '#4a4652'; c.lineWidth = 2; c.strokeRect(e.x - 27, e.y - 27, 54, 54);
                 c.fillStyle = '#000'; for (let i = 0; i < 9; i++) { c.beginPath(); c.arc(e.x - 17 + (i % 3) * 17, e.y - 17 + Math.floor(i / 3) * 17, 4, 0, 7); c.fill(); }
@@ -276,6 +283,7 @@ export class Renderer {
         // Walls between you and the camera turn see-through.
         c.globalAlpha = v * this.cover(i.x, i.y, i.d, pd, px, py);
         c.drawImage(set.walls[Math.floor(tileHash(x, y, 4) * WALL_VARIANTS)], i.x - TILE_W / 2, i.y - WALL_H - 0.75, TILE_W, TILE_H + WALL_H);
+        const hung = crack || door ? null : this.hang(level, x, y); if (hung) { drawWallDress(c, hung, i.x, i.y - WALL_H, t); if (level.fog[y][x] === 2) this.lights.push([i.x + (hung.side === 'l' ? -24 : 24), i.y + 10, 130, hung.glow, 0.55]); }
         if (crack) { c.save(); c.translate(i.x, i.y - WALL_H); drawCrack(c, t, WALL_H); c.restore(); this.lights.push([i.x, i.y + 14, 120, '#ffd98a', 0.5]); }
         if (door) {
             c.save(); c.translate(i.x, i.y - WALL_H); c.transform(COS, COS * SQUASH, 0, 1, -TILE * COS, TILE * COS * SQUASH);
@@ -284,6 +292,8 @@ export class Renderer {
         }
         c.globalAlpha = 1;
     }
+    private dressed = new WeakMap<Level, Map<number, ReturnType<typeof wallDress>>>();
+    private hang(l: Level, x: number, y: number) { let m = this.dressed.get(l); if (!m) this.dressed.set(l, m = new Map()); const k = y * l.width + x; let q = m.get(k); if (q === undefined) m.set(k, q = wallDress(l, x, y)); return q; }
     private torch(c: CanvasRenderingContext2D, i: Item, t: number) {
         const l = i.ref.face === 'l' ? -1 : 1, f = Math.sin(t * 13 + i.ref.seed * 9), col = BIOME_DB[this.game.level.biomeMap[i.ref.y][i.ref.x]].light, x = i.x + l * 3;
         c.strokeStyle = '#2c2018'; c.lineWidth = 4; c.lineCap = 'round'; c.beginPath(); c.moveTo(i.x, i.y + 13); c.lineTo(x + l * 3, i.y + 1); c.stroke(); c.fillStyle = '#5c5f68'; c.fillRect(x - 3 + l * 3, i.y - 1, 6, 4);
@@ -307,6 +317,7 @@ export class Renderer {
             case 'beacon': { const on = e.lit !== undefined; this.shadow(c, 0, 0, 20); drawBeacon(c, t, on ? g.time - e.lit : -1); this.lights.push([x, y - 60, on ? 420 + Math.sin(t * 7) * 10 : 110, on ? '#ffb35a' : '#8fa4ff', on ? 1 : 0.5]); break; }
             case 'lever': this.shadow(c, 0, 0, 19); drawLever(c, t, !!e.flip); this.lights.push([x, y - 40, 120, e.flip ? '#ffb35a' : '#8fb4ff', 0.7]); break;
             case 'hoard': { const cold = lampsLeft(g) > 0; drawHoard(c, e.id, t, cold); this.lights.push([x, y - 40, cold ? 130 : 330, '#dfe9ff', cold ? 0.5 : 1]); break; }
+            case 'trap': { const q = trapBody(c, e, t); if (q) this.lights.push([x + q[0], y + q[1], q[2], q[3], q[4]]); break; }
             case 'thing': { const q = drawThing(c, e, t, g); if (q) this.lights.push([x + q[0], y + q[1], q[2], q[3], q[4]]); break; }
             case 'furniture': { const f = furnitureById(e.id); if (e.flat) break; c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(0, 4, 36, 21, 0, 0, 7); if (f.w < 2) c.fill(); drawFurniture(c, e.id, t, e.flip); if (f.light) this.lights.push([x, y - 46, f.light[1], f.light[0], 0.9]); break; }
             case 'way-out': { c.lineWidth = 1.6; for (const s of [-1, 1]) { c.save(); c.translate(s * 26, s * 18 + 8); drawLantern(c, t, s + 1); c.restore(); } this.lights.push([x, y - 30, 200, '#ffd98a', 0.8]); break; }
@@ -370,18 +381,20 @@ export class Renderer {
 
     private monster(c: CanvasRenderingContext2D, e: Entity, x: number, y: number, t: number) {
         const size = (e.size || 1) * (e.isSmall ? 0.62 : 1), boss = e.boss !== undefined;
+        if (e.under) { c.save(); c.translate(x, y); for (let i = 0; i < 5; i++) { const a = i * 1.3 + t * 3; c.fillStyle = i % 2 ? '#8a7458' : '#6a563f'; c.strokeStyle = 'rgba(12,8,16,.8)'; c.lineWidth = 1.5; c.beginPath(); c.ellipse(Math.cos(a) * 14, Math.sin(a) * 7, 9, 5 + Math.sin(t * 20 + i) * 2, 0, 0, 7); c.fill(); c.stroke(); } c.restore(); return; }
         if (e.disguised) { c.save(); c.translate(x, y); this.shadow(c, 0, 0, 24); drawChest(c, false, false); c.restore(); this.lights.push([x, y - 14, 70, '#ffd075', 0.6]); return; }
         const el = e.elite ? ELITES[e.elite] : null, look = boss ? BOSSES[e.boss!].look : ENEMY_DB[e.enemyType!]?.look || 'skeleton', stone = e.petrifiedTimer > 0;
         c.save(); c.translate(x, y); this.shadow(c, 0, 0, 20 * size);
-        const ring = e.type === 'enchanted_ally' ? '#7dff9a' : el ? el.color : boss ? '#ff5a4a' : null;
+        const ring = e.type === 'enchanted_ally' ? '#7dff9a' : e.named ? '#ffcf5a' : el ? el.color : boss ? '#ff5a4a' : null;
         if (ring) { c.strokeStyle = ring; c.globalAlpha = 0.75; c.lineWidth = 2.4; c.beginPath(); c.ellipse(0, 0, 24 * size, 12 * size, 0, 0, 7); c.stroke(); c.globalAlpha = 1; }
-        c.save(); c.scale((e.face || 1) * size, size);
+        if (e.drop > 0) c.translate(0, -e.drop * 420); c.save(); c.scale((e.face || 1) * size, size);
         if (e.thrall) c.globalAlpha = 0.85;
         if (e.enemyType === 'Phantasm') c.globalAlpha = 0.45 + Math.sin(t * 3 + e.x) * 0.25;
         drawMonster(c, look, stone ? { ...this.pose(e, 0, '#9b9aa0'), moving: false } : this.pose(e, t, e.baseColor!));
         c.restore();
         if (e.flash > 0) this.flash(c, size, '#ffffff', boss ? 0.35 : 0.75);
         this.status(c, e, size, t);
+        if (e.asleep && !e.awake) { c.font = `19px ${FONT}`; c.textAlign = 'center'; c.fillStyle = '#cfe0ff'; for (let i = 0; i < 2; i++) { const q = (t * 0.45 + i / 2 + e.x) % 1; c.globalAlpha = Math.sin(q * Math.PI); c.fillText('z', 9 + q * 13, -56 * size - q * 24); } c.globalAlpha = 1; }
         if (e.windup > 0) { c.font = `bold ${20 * Math.min(1.4, size)}px ${FONT}`; c.textAlign = 'center'; c.fillStyle = '#ff5a4a'; c.fillText('!', 0, -70 * size); }
         c.restore();
         const hot = ({ jelly: '#7fe6ff', moth: '#e0a8ff', imp: '#ffd75a', elemental: '#ff8a3a', lich: '#b98bff', reaver: '#9a5cff', ghost: '#9fdcff', tome: '#a8a2ff', drone: '#ff6a4a' } as Record<string, string>)[look];
@@ -447,13 +460,14 @@ export class Renderer {
         void t;
     }
     /** Multiplies the scene by a low-resolution light map, so darkness really is dark. */
+    private dim = 0;
     private applyLight(cx: number, cy: number, hw: number, hh: number, dt: number) {
         const { lctx: l, light, game: g, ctx: c } = this, b = g.level.biomeAt(g.player.x, g.player.y).light;
-        const want = g.level.bright ? [226, 222, 216] : [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12 + (({ aurora: [2, 20, 18], heat: [22, 11, 0], embers: [18, 6, 0], snow: [16, 18, 24], storm: [-9, -7, 0], fog: [10, 11, 15], petals: [13, 6, 11],  clear: [6, 7, 12] } as Record<string, number[]>)[g.level.weather]?.[i] || 0) + (g.level.town || g.level.cosy || g.level.giant ? g.level.dawn ? [128, 104, 84][i] : [62, 48, 58][i] : 0)), k = 1 - Math.exp(-dt * 2), fl = g.sky.flash * 120;
+        this.dim += (gloom(g) - this.dim) * (1 - Math.exp(-dt * 3)); const want = g.level.bright ? [226, 222, 216] : [1, 3, 5].map((o, i) => [46, 42, 60][i] + parseInt(b.slice(o, o + 2), 16) * 0.12 + (({ aurora: [2, 20, 18], heat: [22, 11, 0], embers: [18, 6, 0], snow: [16, 18, 24], storm: [-9, -7, 0], fog: [10, 11, 15], petals: [13, 6, 11],  clear: [6, 7, 12] } as Record<string, number[]>)[g.level.weather]?.[i] || 0) + (g.level.town || g.level.cosy || g.level.giant ? g.level.dawn ? [128, 104, 84][i] : [62, 48, 58][i] : 0)), k = 1 - Math.exp(-dt * 2), fl = g.sky.flash * 120;
         this.ambient = this.ambient.map((v, i) => v + (want[i] - v) * k);
         l.globalCompositeOperation = 'source-over'; l.globalAlpha = 1; l.fillStyle = `rgb(${this.ambient.map(v => Math.min(255, v + fl) | 0).join()})`; l.fillRect(0, 0, light.width, light.height);
         l.globalCompositeOperation = 'lighter'; const s = light.width / (hw * 2);
-        for (const [x, y, r, col, a] of this.lights) { const sx = (x - cx + hw) * s, sy = (y - cy + hh) * s, sr = r * s; if (sx < -sr || sy < -sr || sx > light.width + sr || sy > light.height + sr) continue; drawGlow(l, sx, sy, sr, col, Math.min(1, a)); }
+        for (const [x, y, r, col, a] of this.lights) { const sx = (x - cx + hw) * s, sy = (y - cy + hh) * s, sr = r * s; if (sx < -sr || sy < -sr || sx > light.width + sr || sy > light.height + sr) continue; drawGlow(l, sx, sy, sr * (1 - this.dim * 0.34), col, Math.min(1, a) * (1 - this.dim * 0.3)); }
         c.globalCompositeOperation = 'multiply'; c.imageSmoothingEnabled = true; c.drawImage(light, cx - hw - 0.5, cy - hh - 0.5, hw * 2 + 1, hh * 2 + 1); c.globalCompositeOperation = 'source-over';
     }
 
@@ -535,8 +549,8 @@ export class Renderer {
             const s = (e.size || 1) * (e.isSmall ? 0.62 : 1), top = y - 68 * s - 8;
             if (e.type === 'enemy' && e.sayTimer > 0) bubble(e.say, e.sayTimer, x, y - 70);
             if (e.type === 'enemy' || e.type === 'enchanted_ally') {
-                if (e.elite) label(`${ELITES[e.elite].name} ${e.enemyType}`, x, top - 7, ELITES[e.elite].color, 13);
-                if (e.boss === undefined && (e.hp! < e.maxHp! || e.elite)) bar(x, top, 46 * Math.min(s, 1.5), e.hp! / e.maxHp!, e.type === 'enchanted_ally' ? '#5fe08a' : e.elite ? ELITES[e.elite].color : '#e8433f');
+                if (e.named || e.guest) label(e.name, x, top - 7, e.named ? '#ffcf5a' : '#9fdcff', e.named ? 16 : 13); else if (e.elite) label(`${ELITES[e.elite].name} ${e.enemyType}`, x, top - 7, ELITES[e.elite].color, 13);
+                if (e.boss === undefined && (e.hp! < e.maxHp! || e.elite || e.named)) bar(x, top, (e.named ? 40 : 0) + 46 * Math.min(s, 1.5), e.hp! / e.maxHp!, e.type === 'enchanted_ally' ? '#5fe08a' : e.elite ? ELITES[e.elite].color : '#e8433f');
             } else if (e.type === 'mirror_image') bar(x, top, 40, e.hp! / e.maxHp!, '#a29bfe');
             else if (e.type === 'recruitable_npc') { label(e.name, x, top - 8, '#bfe0ff', 14); label('!', x, top - 24 + Math.sin(t * 4) * 3, '#ffe27a', 25); }
             else if (e.type === 'champion') { label(e.name, x, top - 9, e.color, 14); if (!e.down && e.fighting) bar(x, top, 46, e.hp! / e.maxHp!, '#8fd0ff'); if (e.down) label('down', x, y + 22, '#ff9a9a', 13); else if (!e.ally && !e.calm && !e.met) label('!', x, top - 26 + Math.sin(t * 4) * 3, e.color, 25); if (e.sayTimer > 0) bubble(e.say, Math.min(4.2, e.sayTimer), x, y); }

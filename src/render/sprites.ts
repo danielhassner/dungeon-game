@@ -1,3 +1,4 @@
+import { BEASTS as NEWER } from './beasts';
 import { alpha, drawGlow, shade } from './color';
 import { BEASTS, drawWings } from './fantasy';
 import { drawLost } from './steeds';
@@ -141,7 +142,7 @@ const LOOKS: Record<string, (c: C, p: Pose) => void> = {
         poly(c, [-15, -36, -3, -38, -2, -20, -9, -11, -16, -20], shade(b, 1.6)); c.fillStyle = '#9b6bff'; c.beginPath(); c.arc(-9, -27, 3, 0, TAU); c.fill(); poly(c, [-9, -45, -9, -58, 1, -65, 10, -58, 10, -45], shade(b, 1.1)); c.fillStyle = '#0c0a16'; c.fillRect(-3, -55, 13, 4); eyes(c, 4, -53, 3, 1.4, '#b98bff');
     },
 };
-export function drawMonster(c: C, look: string, p: Pose) { c.lineWidth = 1.6; c.strokeStyle = INK; if (look === 'lost') { drawLost(c, p); return; } const r = look.startsWith('rival:') ? rivalById(look.slice(6)) : null; if (r) { drawHero(c, { ...p, swing: 0, wind: 0 }, { role: '', classId: r.classId, armor: r.armor, weapon: r.weapon, weaponColor: r.weaponColor, helm: false }, p.wind > 0 ? -1.2 - p.wind * 0.8 : 0.9 - p.swing * 1.8, p.wind > 0 || p.swing > 0, false); return; } (LOOKS[look] || BEASTS[look] || LOOKS.skeleton)(c, p); }
+export function drawMonster(c: C, look: string, p: Pose) { c.lineWidth = 1.6; c.strokeStyle = INK; if (look === 'lost') { drawLost(c, p); return; } const r = look.startsWith('rival:') ? rivalById(look.slice(6)) : null; if (r) { drawHero(c, { ...p, swing: 0, wind: 0 }, { role: '', classId: r.classId, armor: r.armor, weapon: r.weapon, weaponColor: r.weaponColor, helm: false }, p.wind > 0 ? -1.2 - p.wind * 0.8 : 0.9 - p.swing * 1.8, p.wind > 0 || p.swing > 0, false); return; } (NEWER[look] || LOOKS[look] || BEASTS[look] || LOOKS.skeleton)(c, p); }
 
 // ── Heroes and townsfolk ───────────────────────────────────────────────────
 export interface HeroLook { role: string; armor: string; weapon: string; weaponColor: string; helm: boolean; classId?: string; wings?: string; }

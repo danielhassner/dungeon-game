@@ -1,3 +1,4 @@
+import { LANDMARKS } from './depths';
 import { DISHES } from './cooking';
 import { FESTIVALS } from './festivals';
 import { GIANTS } from './giants';
@@ -89,4 +90,10 @@ export const ACHIEVEMENTS: Achievement[] = [
     A('letter', '✉️', 'To Whom It May Concern', 'Read or leave a letter.', 4, p => p.stats.letters >= 1),
     A('songs', '🎼', 'A Good Ear', 'Hear 15 different songs.', 10, p => p.songs.length >= 15),
     A('allsongs', '🎻', 'Every Note of It', 'Hear 35 different songs.', 30, p => p.songs.length >= 35),
+    A('deed', '🔥', 'While I Was Down There', 'Finish a floor’s errand.', 4, p => p.stats.deeds >= 1),
+    A('deeds', '🧹', 'Good Housekeeping', 'Finish 25 errands.', 30, p => p.stats.deeds >= 25),
+    A('hunter', '🎯', 'It Had a Name', 'Beat a hunter.', 8, p => p.stats.hunters >= 1),
+    A('hunters', '🗡️', 'They Talk About You', 'Beat 10 hunters.', 30, p => p.stats.hunters >= 10),
+    A('mark', '❂', 'Worth the Walk', 'Visit a great place.', 4, p => p.marks.length >= 1),
+    A('marks', '🧭', 'Thirteen Postcards', 'Visit the great place in every land.', 60, p => p.marks.length >= LANDMARKS.length),
 ];

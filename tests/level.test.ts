@@ -13,7 +13,7 @@ describe('level generation', () => {
             const walk = l.flood(Math.floor(l.spawnX / TILE), Math.floor(l.spawnY / TILE));
             expect(of('stairs-down')).toHaveLength(1); expect(of('stairs-up')).toHaveLength(depth > 1 ? 1 : 0); expect(of('npc').length).toBeGreaterThan(0);
             for (const e of l.entities) {
-                expect(l.isWall(e.x, e.y), `${e.type} inside a wall`).toBe(false);
+                expect(l.isWall(e.x, e.y), `${e.type} inside a wall`).toBe(e.use === 'landmark'); // those are the wall
                 if (!e.hidden && !e.sky && ['stairs-down', 'npc', 'enemy', 'shrine', 'fountain'].includes(e.type)) expect(reachable(l, walk, e), `${e.type} cannot be reached`).toBe(true);
             }
             expect(of('enemy').length).toBeGreaterThan(4);

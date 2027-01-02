@@ -1,10 +1,13 @@
 import { FOLK_NAMES, FOLK_TRADES, LOST_LINES } from '../data/town';
-import { WILDS, BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, guardianHp, tough, HAZARD, HAZARD_OF, isBossDepth, bossFor, bossIndex, SECRET_BOSS } from '../data/world';
+import { WILDS, BIOME_DB, BOSSES, ELITES, ENEMY_DB, floorHp, guardianHp, tough, HAZARD, HAZARD_OF, isBossDepth, bossFor, bossIndex, pace, SECRET_BOSS } from '../data/world';
 import { ITEM_POOL, byType, getRandomLoot, getRandomSpellbook, goldPile } from '../data/items';
 import { STARTER_GEAR } from '../data/companions';
 import type { Path } from '../data/paths';
 import { WILD } from '../data/steeds';
+import type { Deed } from '../data/depths';
 import type { Entity } from './entity';
+import { layout, type Room } from './plans';
+import { dress, placeLandmark } from './depths';
 import { placePuzzle } from './puzzles';
 import { TILE, clamp, pick, rand, tileHash } from './iso';
 import { placeJetty } from './jetty';
@@ -13,8 +16,6 @@ import { rules } from './rules';
 
 /** Cracked walls hide a room. Air is open sky at the edge of an island. Blocked is floor with a building on it. */
 export const FLOOR = 0, WALL = 1, DOOR = 2, OPEN_DOOR = 3, CRACKED = 4, AIR = 5, BLOCKED = 6;
-
-interface Room { x: number; y: number; w: number; h: number; cx: number; cy: number; }
 
 export interface LevelOptions {
     sandbox?: boolean;
@@ -49,12 +50,13 @@ export class Level {
     pins: { x: number; y: number }[] = [];
     spawnX = 0; spawnY = 0;
     rooms: Room[] = [];
-    hasVault = false;
+    hasVault = false; /** How it was laid out, and something worth doing here that nobody asked for. */ plan = ''; deed: Deed | null = null; /** The traps have been told who you are. */ tame = false;
+    /** Tiles spoken for before anybody moves in. Not saved. */ held = new Set<number>();
     bossAlive = false;
     /** Steps to the player from each tile. Enemies walk downhill on this to path around walls. */
     flow: Int16Array; private flowKey = -1; private fogKey = -1;
 
-    constructor(depth: number, opts: LevelOptions = {}, empty = false, size = 44 + Math.min(depth * 2, 24)) {
+    constructor(depth: number, opts: LevelOptions = {}, empty = false, size = 44 + Math.min(depth * 2, 24) + pace.size) {
         this.depth = depth;
         this.width = this.height = size;
         this.tiles = Array.from({ length: size }, () => Array(size).fill(WALL));
@@ -168,55 +170,29 @@ export class Level {
         return out;
     }
     /** Direction to walk to get closer to the player, following corridors. */
-    flowDir(x: number, y: number): number | null {
+    flowDir(x: number, y: number): number | null { return this.downhill(this.flow, x, y); }
+    /** The same, towards wherever a flood started. */
+    downhill(flow: Int16Array, x: number, y: number): number | null {
         const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
-        let best = this.inBounds(tx, ty) ? this.flow[ty * this.width + tx] : -1, bx = 0, by = 0, found = false;
+        let best = this.inBounds(tx, ty) ? flow[ty * this.width + tx] : -1, bx = 0, by = 0, found = false;
         if (best < 0) best = 9999;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
             if ((!dx && !dy) || this.solid(tx + dx, ty + dy)) continue;
             if (dx && dy && (this.solid(tx + dx, ty) || this.solid(tx, ty + dy))) continue;
-            const f = this.flow[(ty + dy) * this.width + tx + dx];
+            const f = flow[(ty + dy) * this.width + tx + dx];
             if (f >= 0 && f < best) { best = f; bx = dx; by = dy; found = true; }
         }
         return found ? Math.atan2((ty + by + 0.5) * TILE - y, (tx + bx + 0.5) * TILE - x) : null;
     }
 
     // ── Generation ─────────────────────────────────────────────────────────
-    private carve(x: number, y: number) { if (x > 0 && y > 0 && x < this.width - 1 && y < this.height - 1) this.tiles[y][x] = FLOOR; }
-
     private generate(opts: LevelOptions) {
-        const d = this.depth, W = this.width, H = this.height, boss = isBossDepth(d), kind = opts.path?.kind;
+        const d = this.depth, W = this.width, boss = isBossDepth(d), kind = opts.path?.kind;
         this.path = opts.path || null; this.weather = opts.path?.weather || 'clear';
         this.generateBiomes(boss ? bossFor(d).biome : opts.path?.biome || null);
 
-        // 1. Rooms: a mix of halls and rounded caverns.
-        const want = 9 + Math.min(d, 7);
-        for (let tries = 0; tries < 400 && this.rooms.length < want; tries++) {
-            const arena = boss && this.rooms.length === 0;
-            const w = arena ? 13 : 5 + Math.floor(rnd() * 6), h = arena ? 13 : 5 + Math.floor(rnd() * 6);
-            const x = 2 + Math.floor(rnd() * (W - w - 4)), y = 2 + Math.floor(rnd() * (H - h - 4));
-            if (this.rooms.some(r => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y)) continue;
-            this.rooms.push({ x, y, w, h, cx: Math.floor(x + w / 2), cy: Math.floor(y + h / 2) });
-            const cave = !arena && rnd() < 0.45;
-            for (let ty = y; ty < y + h; ty++) for (let tx = x; tx < x + w; tx++) {
-                const nx = (tx + 0.5 - x) / w * 2 - 1, ny = (ty + 0.5 - y) / h * 2 - 1;
-                if (cave && nx * nx + ny * ny > 0.95 + rnd() * 0.4) continue;
-                if (arena && nx * nx + ny * ny > 1.25) continue;
-                this.carve(tx, ty);
-            }
-            if (!arena && !cave && w >= 7 && h >= 7 && rnd() < 0.7) // Pillars
-                for (const [px, py] of [[x + 1, y + 1], [x + w - 2, y + 1], [x + 1, y + h - 2], [x + w - 2, y + h - 2]]) this.tiles[py][px] = WALL;
-        }
-
-        // 2. Corridors: join everything with the shortest tree, then add a few loops.
-        const joined = [this.rooms[0]], left = this.rooms.slice(1);
-        while (left.length) {
-            let best = Infinity, a = joined[0], bi = 0;
-            for (const j of joined) left.forEach((l, i) => { const dd = Math.abs(j.cx - l.cx) + Math.abs(j.cy - l.cy); if (dd < best) { best = dd; a = j; bi = i; } });
-            const b = left.splice(bi, 1)[0];
-            this.corridor(a, b); joined.push(b);
-        }
-        for (let i = 0; i < 3; i++) this.corridor(pick(this.rooms), pick(this.rooms));
+        // 1 and 2. Rooms, gaps and the ways between them.
+        layout(this, boss);
 
         // 3. Start and exit: the exit is always the room furthest from where you arrive.
         let exit = this.rooms[0], start: Room;
@@ -234,10 +210,10 @@ export class Level {
 
         if (d > 1 && (kind === 'treasure' || rnd() < 0.6)) this.placeVault();
         if (boss) this.placeBoss(exit);
-        this.populate(start, exit, opts, boss);
+        const big = placeLandmark(this, start, exit); this.populate(start, exit, opts, boss);
         if (!boss && d > 1 && (kind === 'rift' || rnd() < 0.62)) this.placeIsland();
         for (let i = d < 2 ? 1 : kind === 'riddle' ? 2 : rnd() < 0.6 ? 1 : 0; i > 0; i--) this.placeSecret();
-        this.placeHazards();
+        dress(this, start, exit, big); this.placeHazards();
         this.placeTorches();
     }
 
@@ -251,16 +227,6 @@ export class Level {
             const wx = x + Math.sin(y * 0.45 + p) * 2.2, wy = y + Math.cos(x * 0.4 + p) * 2.2;
             this.biomeMap[y][x] = centers.reduce((m, c) => Math.hypot(wx - c.x, wy - c.y) < Math.hypot(wx - m.x, wy - m.y) ? c : m).b;
         }
-    }
-
-    private corridor(a: Room, b: Room) {
-        if (a === b) return;
-        let x = a.cx, y = a.cy;
-        const wide = rnd() < 0.75, xFirst = rnd() < 0.5;
-        const dig = () => { this.carve(x, y); if (wide) { this.carve(x + 1, y); this.carve(x, y + 1); this.carve(x + 1, y + 1); } };
-        const goX = () => { while (x !== b.cx) { x += Math.sign(b.cx - x); dig(); } };
-        const goY = () => { while (y !== b.cy) { y += Math.sign(b.cy - y); dig(); } };
-        if (xFirst) { goX(); goY(); } else { goY(); goX(); }
     }
 
     /** Pools of lava, ice, poison and open sky. They never cut anything off: every pool is taken back if it would. */
@@ -309,11 +275,15 @@ export class Level {
                 if (!edge || tile !== FLOOR || reach[y * w + x] < 0) { ok = false; break; } shore.push([x, y]);
             }
             const cx = x0 + s / 2, cy = y0 + s / 2, flat = shore.filter(([x, y]) => !busy.has(y * w + x) && (x >= x0 && x < x0 + s) !== (y >= y0 && y < y0 + s)); if (!ok || !flat.length || shore.length > s * 2) continue;
-            const look = pick(['garden', 'astral', 'spectral', 'ruins', 'frozen']), r = Math.min(2.7, (s - 4) / 2), land: [number, number][] = [];
-            for (let y = y0; y < y0 + s; y++) for (let x = x0; x < x0 + s; x++) { const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy); if (d < r + Math.sin(Math.atan2(dy, dx) * 3) * 0.35) { this.tiles[y][x] = FLOOR; this.biomeMap[y][x] = look; land.push([x, y]); } else if (Math.abs(dx) + Math.abs(dy) < s * 0.86) this.tiles[y][x] = AIR; }
+            const look = pick(['garden', 'astral', 'spectral', 'ruins', 'frozen']), r = Math.min(2.7, (s - 4) / 2), land: [number, number][] = [], steps = 24, landAt = (q: [number, number]) => land.reduce((m, o) => Math.hypot(o[0] - q[0], o[1] - q[1]) < Math.hypot(m[0] - q[0], m[1] - q[1]) ? o : m);
+            for (let y = y0; y < y0 + s; y++) for (let x = x0; x < x0 + s; x++) { const dx = x + 0.5 - cx, dy = y + 0.5 - cy; if (Math.hypot(dx, dy) < r + Math.sin(Math.atan2(dy, dx) * 3) * 0.35) land.push([x, y]); }
+            // A pillar on the shore would be in the way of the wind, going or coming back.
+            const clear = flat.filter(q => { const n = landAt(q); for (const [ex, ey] of [[cx, cy], [n[0] + 0.5, n[1] + 0.5]]) for (let i = 1; i < 60; i++) { const xx = Math.floor(q[0] + 0.5 + (ex - q[0] - 0.5) * i / 60), yy = Math.floor(q[1] + 0.5 + (ey - q[1] - 0.5) * i / 60); if ((xx < x0 || yy < y0 || xx >= x0 + s || yy >= y0 + s) && this.tiles[yy][xx] === WALL) return false; } return true; }); if (!clear.length) continue;
+            for (let y = y0; y < y0 + s; y++) for (let x = x0; x < x0 + s; x++) { if (land.some(q => q[0] === x && q[1] === y)) { this.tiles[y][x] = FLOOR; this.biomeMap[y][x] = look; } else if (Math.abs(x + 0.5 - cx) + Math.abs(y + 0.5 - cy) < s * 0.86) this.tiles[y][x] = AIR; }
             // The corners stay rock, so make sure the gap really reaches the shore.
-            const from = flat.reduce((m, q) => Math.hypot(q[0] + 0.5 - cx, q[1] + 0.5 - cy) < Math.hypot(m[0] + 0.5 - cx, m[1] + 0.5 - cy) ? q : m), steps = 24; for (let i = 1; i < steps; i++) { const x = Math.floor(from[0] + 0.5 + (cx - from[0] - 0.5) * i / steps), y = Math.floor(from[1] + 0.5 + (cy - from[1] - 0.5) * i / steps); for (const [a, b] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) { const xx = x + a, yy = y + b; if (xx >= x0 && yy >= y0 && xx < x0 + s && yy < y0 + s && this.tiles[yy][xx] === WALL) this.tiles[yy][xx] = AIR; } }
-            const near = land.reduce((m, q) => Math.hypot(q[0] - from[0], q[1] - from[1]) < Math.hypot(m[0] - from[0], m[1] - from[1]) ? q : m), a = at(...from), b = at(...near), mid = { x: cx * TILE, y: cy * TILE };
+            const from = clear.reduce((m, q) => Math.hypot(q[0] + 0.5 - cx, q[1] + 0.5 - cy) < Math.hypot(m[0] + 0.5 - cx, m[1] + 0.5 - cy) ? q : m), near = landAt(from);
+            for (const [ex, ey] of [[cx, cy], [near[0] + 0.5, near[1] + 0.5]]) for (let i = 1; i < steps; i++) { const x = Math.floor(from[0] + 0.5 + (ex - from[0] - 0.5) * i / steps), y = Math.floor(from[1] + 0.5 + (ey - from[1] - 0.5) * i / steps); for (const [a, b] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]) { const xx = x + a, yy = y + b; if (xx >= x0 && yy >= y0 && xx < x0 + s && yy < y0 + s && this.tiles[yy][xx] === WALL) this.tiles[yy][xx] = AIR; } }
+            const a = at(...from), b = at(...near), mid = { x: cx * TILE, y: cy * TILE };
             this.entities.push({ ...a, type: 'updraft', toX: mid.x, toY: mid.y, dead: false }, { ...b, type: 'updraft', toX: a.x, toY: a.y, sky: true, dead: false });
             const prize = rnd(); if (prize < 0.42) this.entities.push({ ...mid, type: 'wild', id: pick(WILD), sky: true, dead: false });
             else this.entities.push({ ...mid, type: 'chest', isSpecial: true, sky: true, inventory: [goldPile(Math.round((50 + rnd() * 60) * (1 + this.depth * 0.3))), ...getRandomLoot(this.depth + 1, 650 + this.depth * 110, 2, false, 1)], dead: false });
@@ -389,7 +359,7 @@ export class Level {
     }
 
     private populate(start: Room, exit: Room, opts: LevelOptions, boss: boolean) {
-        const d = this.depth, reach = this.flood(start.cx, start.cy), taken = new Set<number>();
+        const d = this.depth, reach = this.flood(start.cx, start.cy), taken = new Set<number>(this.held);
         const spot = (r: Room, edge = false) => {
             for (let t = 0; t < 60; t++) {
                 const x = r.x + Math.floor(rnd() * r.w), y = r.y + Math.floor(rnd() * r.h), k = y * this.width + x;
@@ -423,7 +393,7 @@ export class Level {
 
         // Monsters come in packs that suit the local biome.
         const budget = Math.round(Math.min(9 + d * 2, 34) * rules.count);
-        let count = 0;
+        const helpers = Object.keys(ENEMY_DB).filter(k => ENEMY_DB[k].support && ENEMY_DB[k].support! <= d); let count = 0;
         for (let i = 0; count < budget && i < 60; i++) {
             const r = shuffled[i % shuffled.length];
             if (r === shop && i < shuffled.length) continue;
@@ -435,9 +405,10 @@ export class Level {
             for (let k = 0; k < n && count < budget; k++) {
                 const s = spot(r); if (!s) break;
                 const elite = rnd() < clamp((0.03 + d * 0.012) * rules.elites, 0, 0.7) ? pick(Object.keys(ELITES)) : undefined;
-                this.entities.push(this.makeEnemy(s.x, s.y, k === 0 || rnd() < 0.6 ? lead : pick(pool), elite));
+                this.entities.push(this.makeEnemy(s.x, s.y, k === 0 || rnd() < 0.6 ? lead : pick(pool), elite)); this.entities[this.entities.length - 1].pack = i;
                 count++;
             }
+            if (helpers.length && n > 1 && count < budget && rnd() < 0.34 + Math.min(0.2, d * 0.02)) { const s = spot(r); if (s) { this.entities.push({ ...this.makeEnemy(s.x, s.y, pick(helpers)), pack: i }); count++; } }
         }
         // Rarer sights: a sleeping treasure imp, a wishing well, a tear in the world.
         if (d > 1 && rnd() < 0.22) { const s = spot(pick(others.length ? others : [start])); if (s) this.entities.push(this.makeEnemy(s.x, s.y, 'Treasure Imp')); }
@@ -487,7 +458,7 @@ export class Level {
         return {
             depth: this.depth, size: this.width, tiles: rows(this.tiles), fog: rows(this.fog).replace(/2/g, '1'),
             biomes: this.biomeMap.map(r => r.map(b => biomes.indexOf(b).toString(36)).join('')).join(''),
-            hazard: this.hazard.join(''), omen: this.omen, path: this.path, weather: this.weather,
+            hazard: this.hazard.join(''), omen: this.omen, path: this.path, weather: this.weather, plan: this.plan, deed: this.deed, tame: this.tame,
             entities: this.entities.filter(e => !e.dead && e.type !== 'mirror_image').map(e => e.god ? { ...e, inventory: [] } : Object.fromEntries(Object.entries(e).filter(([, v]) => typeof v !== 'object' || v === null || Array.isArray(v) || v.id || v.weapon !== undefined))),
             torches: this.torches, pins: this.pins, spawn: [this.spawnX, this.spawnY], hasVault: this.hasVault, bossAlive: this.bossAlive
         };
@@ -500,7 +471,7 @@ export class Level {
             if (l.tiles[y][x] === CRACKED) l.cracks.push({ x, y });
         }
         if (s.hazard) for (let i = 0; i < n * n; i++) l.hazard[i] = +s.hazard[i];
-        l.omen = s.omen || null; l.path = s.path || null; l.weather = s.weather || 'clear';
+        l.omen = s.omen || null; l.path = s.path || null; l.weather = s.weather || 'clear'; l.plan = s.plan || ''; l.deed = s.deed || null; l.tame = !!s.tame;
         l.entities = s.entities.map((e: any) => e.god ? { ...e, inventory: Level.godStock() } : e);
         l.torches = s.torches; l.pins = s.pins || []; [l.spawnX, l.spawnY] = s.spawn; l.hasVault = s.hasVault; l.bossAlive = s.bossAlive;
         return l;

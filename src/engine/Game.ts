@@ -46,6 +46,8 @@ import { nextTip } from '../data/tips';
 import { furnitureById } from '../data/home';
 import { SKIPPER } from '../data/isles';
 import type { FieldEffect } from './FieldEffect';
+import { deedKill, endTurn, guarded, planLine, updateDepths, type Turn } from './depths';
+import { PLANS } from '../data/depths';
 import * as journey from './journey';
 import { BTN, Pads } from './Pads';
 import { onHit, onKill, onLethal, react, scaleHit } from './powers';
@@ -80,6 +82,7 @@ export class Game {
     gold = 50; skillPoints = 0; quest: Quest | null = null;
     isSandbox: boolean; /** Set while playing a floor from the editor. Nothing that happens there is remembered. */ readonly custom: Floor | null; /** Where in the gallery it hangs, if that is where it came from. */ readonly hung: string | null;
     /** Free shopping. */
+/** The floor itself, when a guardian has turned it over. */ turn: Turn | null = null; /** Ways to wherever somebody is walking their rounds. */ beats = new Map<number, Int16Array>();
     get rich() { return this.isSandbox && !this.custom; }
 
     projectiles: Projectile[] = []; fields: FieldEffect[] = []; portals: Portal[] = [];
@@ -252,7 +255,7 @@ export class Game {
     refreshLists() {
         const es = this.level.entities;
         this.foes = es.filter(e => e.type === 'enemy' && !e.dead);
-        this.hittable = [...this.foes, ...es.filter(e => e.type === 'barrel' && !e.dead)];
+        this.hittable = [...this.foes.filter(e => !e.under), ...es.filter(e => e.type === 'barrel' && !e.dead)];
         // In a duel, everyone else stays out of it.
         const duel = this.trial?.duel && !this.trial.done;
         this.friends = [this.player, ...this.roster.filter(p => p !== this.player && !p.downed && !duel), ...es.filter(e => (e.type === 'enchanted_ally' || e.type === 'mirror_image' || e.type === 'champion' && e.fighting && !e.down) && !e.dead)].filter(f => !f.downed);
@@ -287,7 +290,7 @@ export class Game {
             else if (e.type === 'spikes') this.updateSpikes(e, dt);
             if (this.isGameOver) return;
         }
-        this.separate(); journey.updateHazards(this); updateSky(this, this.sky, dt); if (this.town && !this.trial) haven.updateTown(this, dt);
+        this.separate(); updateDepths(this, dt); journey.updateHazards(this); updateSky(this, this.sky, dt); if (this.town && !this.trial) haven.updateTown(this, dt);
         if (this.pet) journey.updatePet(this, this.pet, dt); if (this.level.indoors) pets.updateCritters(this, dt); else if (this.buddy && !this.mini?.alone) pets.updateBuddy(this, this.buddy, dt);
         if (this.carry) updateCarry(this, this.carry, dt); if (this.lesson) updateLesson(this, this.lesson, dt); else if (this.trial && !this.mini) journey.updateTrial(this, this.trial, dt); if (this.mini) this.mini.update(this, dt); if (this.level !== level) return; rivals.updateRace(this, dt);
         for (const list of [this.portals, this.fields, this.projectiles] as { update: (...a: any[]) => void }[][]) list.forEach(o => list === (this.portals as any) ? (o as Portal).update(dt, this.player, this) : o.update(dt, this));
@@ -364,6 +367,8 @@ export class Game {
         if (e.type !== 'enemy' && !o.dot) return;
         // Out of the fog, unseen: the first blow counts double.
         if (!e.awake && !e.disguised && e.boss === undefined && this.level.weather === 'fog' && o.by instanceof Player && !o.dot) { dmg *= 2; this.fx.text(e.x, e.y, 'AMBUSH', '#dfe6f2', 16, 96); }
+        if (e.asleep && !e.awake && !o.dot) { dmg *= 2; this.fx.text(e.x, e.y, 'SNEAK ATTACK', '#cfe0ff', 16, 96); } e.asleep = false;
+        if (!o.dot && !o.proc && guarded(this, e, o.by)) { dmg *= 0.22; this.fx.text(e.x, e.y, 'BLOCKED', '#cfd8e8', 14, 84); this.fx.spray(e.x, e.y, '#fff1c0', 5, 160); audio.play('parry', 0.3); }
         if (e.disguised) this.wakeMimic(e); else if (!e.awake) this.wake(e);
         const by = o.by instanceof Player ? o.by : null;
         let crit = false;
@@ -504,14 +509,14 @@ export class Game {
     private bloodColor(e: Entity) { return ({ Slime: '#2ecc71', Skeleton: '#e8e2d0', 'Animated Tome': '#e8dcc0', 'Scrap Drone': '#ffb060', 'Clockwork Soldier': '#ffb060', 'Fire Elemental': '#ff9a3a', 'Frost Golem': '#bfe6ff', 'Gold Golem': '#ffd75a', Thornling: '#8fd06a', 'Dream Moth': '#f0c8ff', 'Star Jelly': '#bfeaff', 'Astral Sentinel': '#a9b8ff', 'Treasure Imp': '#ffd75a' } as Record<string, string>)[e.enemyType!] || (e.boss !== undefined ? e.baseColor! : '#c0392b'); }
     wake(e: Entity) {
         if (e.awake) return;
-        e.awake = true;
+        e.awake = true; e.asleep = false;
         if (e.boss !== undefined) {
             const b = BOSSES[e.boss];
             audio.play('roar'); this.fx.kick(16); this.log(`${b.name}, ${b.title}: ${b.intro}`); this.ui.toast(`${b.name}, ${b.title}`, 'boss');
             return;
         }
         // The rest of the pack hears it.
-        this.foes.forEach(o => { if (!o.awake && !o.disguised && o.boss === undefined && Math.hypot(o.x - e.x, o.y - e.y) < 230) o.awake = true; });
+        this.foes.forEach(o => { if (!o.awake && !o.disguised && o.boss === undefined && Math.hypot(o.x - e.x, o.y - e.y) < 230) { o.awake = true; o.asleep = false; } });
     }
     wakeMimic(e: Entity) {
         if (!e.disguised) return;
@@ -570,7 +575,7 @@ export class Game {
             });
         }
         if (e.elite === 'volatile' || (this.allTwists.includes('volatile') && !boss && !e.isSmall)) fx.warn({ x: e.x, y: e.y, r: 130, life: 0.9, color: '#ffa132', fire: () => { fx.burst('explosion', e.x, e.y, '#ffa132', 0.5, { r: 150 }); fx.kick(9); audio.play('boom'); this.friends.forEach(f => { if (Math.hypot(f.x - e.x, f.y - e.y) < 130) this.damageFriend(f, null, this.floorHit * 2, {}); }); } });
-        onKill(this, by || this.player, e);
+        onKill(this, by || this.player, e); if (e.deed || e.named) deedKill(this, e);
 
         // Spoils
         if (!e.summoned) {
@@ -584,7 +589,7 @@ export class Game {
             if (e.enemyType === 'Treasure Imp') { loot.push(...journey.impSpoils(this)); this.ui.toast('Got it!', '', 'The imp drops everything it ever stole'); }
             if (boss && !this.trial && Math.random() < 0.55 + (this.hero.has('fortune') ? 0.25 : 0)) loot.push(legendaryDrop(d));
             if (boss) loot.push(...getRandomLoot(d + 2, 1100 + d * 130, 3, false, 1), getRandomSpellbook());
-            else if (e.elite) loot.push(...getRandomLoot(d, 350 + d * 80, 1, false, 1));
+            else if (e.named && e.prose) loot.push(legendaryDrop(d), ...getRandomLoot(d + 1, 900 + d * 110, 2, false, 1)); else if (e.elite || e.named) loot.push(...getRandomLoot(d, 350 + d * 80, 1, false, 1));
             else if (!e.isSmall && Math.random() < 0.24 * rules.loot) loot.push(...getRandomLoot(d, 170 + d * 60, 1));
             if (!e.isSmall && Math.random() < (boss ? 1 : 0.12)) loot.push({ ...ITEM_POOL['health_potion'] });
             if (e.carriesKey) { this.drop(e.x, e.y, { ...ITEM_POOL['vault_key'] }, 40); this.log('The enemy carried a gleaming key!'); }
@@ -813,7 +818,7 @@ export class Game {
     }
     enterLevel(d: number, down: boolean, path: Path | null = null) {
         if (d < 1 || this.custom) return; const fresh = !this.levels.has(d);
-        this.currentDepth = d; this.town = null;
+        this.currentDepth = d; this.town = null; endTurn(this); this.beats.clear();
         if (!this.levels.has(d)) {
             // Everyone who plays the same seed walks the same halls, so nothing personal may leak in here.
             journey.setLootMood(this); if (this.daily) { lootMood.sets = []; lootMood.legend = 0; }
@@ -835,8 +840,9 @@ export class Game {
         if (fresh) pets.warmEggs(this); this.trackQuest('depth', undefined, d); errands.news(this, 'depth', undefined, d); errands.floorGifts(this, fresh); rivals.endRace(this); if (fresh) rivals.friendArrives(this); if (fresh && level.hint) this.fx.after(2.4, () => this.ui.toast('Keep an eye out', '', level.hint!));
         this.refreshLists();
         const biome = level.biomeAt(at.x, at.y).name;
-        this.log(`Floor ${d}: ${biome}`); const sky = WEATHERS[level.weather], turn = down && d % 3 === 1 && d > 1; this.ui.toast(`Floor ${d}`, 'big', level.path ? `${level.path.name} · ${sky.icon} ${sky.name}` : biome); this.log(`${seasonOf(d).icon} ${seasonOf(d).name}. ${sky.name}: ${sky.desc}`); if (turn) this.fx.after(1.4, () => this.ui.toast(`${seasonOf(d).icon} ${seasonOf(d).name} has come`, '', seasonOf(d).desc));
+        this.log(`Floor ${d}: ${biome}`); const sky = WEATHERS[level.weather], turn = down && d % 3 === 1 && d > 1; this.ui.toast(`Floor ${d}`, 'big', level.path ? `${level.path.name}${level.plan && level.plan !== 'halls' ? ` · ${PLANS[level.plan as 'nave'].name}` : ''} · ${sky.icon} ${sky.name}` : biome); this.log(`${seasonOf(d).icon} ${seasonOf(d).name}. ${sky.name}: ${sky.desc}`); if (turn) this.fx.after(1.4, () => this.ui.toast(`${seasonOf(d).icon} ${seasonOf(d).name} has come`, '', seasonOf(d).desc));
         if (level.omen) { const t = TWISTS[level.omen]; this.log(`An omen hangs over this floor. ${t.name}: ${t.desc}`); this.fx.after(1.6, () => this.ui.toast(journey.twistName(t.id), '', t.desc)); }
+        if (fresh && planLine(level)) this.log(planLine(level));
         if (level.bossAlive) this.log('Something vast stirs on this floor...');
         audio.play('stairs'); this.updateRecords(); this.save();
     }

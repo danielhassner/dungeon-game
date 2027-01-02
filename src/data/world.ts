@@ -41,6 +41,7 @@ export interface EnemyDef {
     color: string; hp: number; spd: number; dmg: number; size: number; look: string;
     /** Preferred fighting distance. Omit for enemies that close in. */
     keep?: number; xp?: number; gold?: number; quest?: string;
+    /** Turns up with somebody else's pack, from this floor down, and only in these lands if any are named. */ support?: number; lands?: string[];
 }
 
 /** hp and dmg are multipliers on the floor's base values. `look` picks the sprite. */
@@ -75,6 +76,14 @@ export const ENEMY_DB: Record<string, EnemyDef> = {
     'Dream Moth': { color: '#e6b8ff', hp: 0.75, spd: 215, dmg: 0.7, size: 1, look: 'moth', keep: 230 },
     'Star Jelly': { color: '#8fd8ff', hp: 0.9, spd: 130, dmg: 0.8, size: 1.1, look: 'jelly', keep: 250 },
     'Astral Sentinel': { color: '#7f8cff', hp: 2, spd: 120, dmg: 1.6, size: 1.35, look: 'golem', xp: 1.6 },
+    // They join other people's packs, and make them worse.
+    'Bulwark': { color: '#9fb0c8', hp: 2, spd: 120, dmg: 1.2, size: 1.25, look: 'bulwark', xp: 1.6, support: 3 },
+    'War Drummer': { color: '#d9704a', hp: 1.1, spd: 165, dmg: 0.7, size: 1.05, look: 'drummer', keep: 300, xp: 1.4, support: 2 },
+    'Candlewick': { color: '#fff0c8', hp: 0.8, spd: 175, dmg: 0.6, size: 0.95, look: 'candle', keep: 290, xp: 1.4, support: 2 },
+    'Gravemole': { color: '#8a6a52', hp: 1.3, spd: 170, dmg: 1.2, size: 1.15, look: 'mole', xp: 1.3, support: 4 },
+    'Bog Mortar': { color: '#8ab04a', hp: 1.5, spd: 110, dmg: 0.9, size: 1.2, look: 'toad', keep: 330, xp: 1.4, support: 4 },
+    'Lantern Eater': { color: '#5a4a9a', hp: 1.5, spd: 185, dmg: 1.1, size: 1.15, look: 'angler', xp: 1.6, support: 6 },
+    'Brood Nest': { color: '#c8b06a', hp: 3, spd: 0, dmg: 0, size: 1.3, look: 'nest', xp: 1.4, gold: 2 },
     'Treasure Imp': { color: '#ff9a4a', hp: 2.4, spd: 330, dmg: 0, size: 0.95, look: 'imp', xp: 2, gold: 12 },
 };
 /** Where each monster lives, for the bestiary. */
@@ -82,15 +91,19 @@ export const MONSTER_NOTES: Record<string, string> = {
     'Skeleton': 'Remembers how to swing a sword. Not why.', 'Zombie': 'Sometimes gets back up. Give it a moment.', 'Ogre': 'Slams the ground. Step out of the circle.', 'Magma Ogre': 'Leaves burning ground behind.', 'Slime': 'Splits in two when it dies.', 'Giant Spider': 'Its web pins you in place.',
     'Fire Elemental': 'Freeze it first, then laugh.', 'Frost Golem': 'Slow, heavy, and surprisingly polite about it.', 'Ice Wraith': 'Its shards slow you down.', 'Wraith': 'Drinks your life up close.', 'Void Reaver': 'Appears behind you. Always behind you.', 'Cultist': 'Its bolts weaken your arm.', 'Mimic': 'Not a chest.', 'Gold Golem': 'Worth its weight.', 'Lich': 'Calls the dead. Reach it first.', 'Animated Tome': 'Overdue since the last age.',
     'Plague Rat': 'Never just one.', 'Hydromancer': 'Pushes you around, often into something worse.', 'Clockwork Soldier': 'Charges in straight lines.', 'Scrap Drone': 'Explodes. Run.', 'Chain Fiend': 'Pulls you in. Dodge the chain.', 'Shadow Guard': 'Was loyal once.', 'Banshee': 'Her scream scatters your thoughts.', 'Phantasm': 'Half here.', 'Ghoul': 'Fast when hungry. Always hungry.', 'Earth Golem': 'A hill with opinions.',
-    'Thornling': 'A rose bush that went to war.', 'Dream Moth': 'Its dust makes your head swim.', 'Star Jelly': 'Drifted in from the sky below.', 'Astral Sentinel': 'Built to guard a star that has gone out.', 'Treasure Imp': 'Runs away with your gold. Catch it before its portal opens.',
+    'Thornling': 'A rose bush that went to war.', 'Dream Moth': 'Its dust makes your head swim.', 'Star Jelly': 'Drifted in from the sky below.', 'Astral Sentinel': 'Built to guard a star that has gone out.', 'Bulwark': 'Nothing gets through the front of it. Go around, or wait for the swing.', 'War Drummer': 'Harmless. Everybody who can hear it is not.', 'Candlewick': 'Mends the others. Put it out first, and feel bad.', 'Gravemole': 'If the floor is moving, so should you.', 'Bog Mortar': 'Aims where you are. Be somewhere else.', 'Lantern Eater': 'The dark around it is not a lack of light. It is a full stomach.', 'Brood Nest': 'Something new every few seconds until it is gone.',
+    'Treasure Imp': 'Runs away with your gold. Catch it before its portal opens.',
 };
 
 export interface BossDef {
     name: string; title: string; look: string; color: string; hp: number; dmg: number; spd: number; size: number;
     minion: string; biome: string; attacks: ('slam' | 'nova' | 'charge' | 'summon' | 'rain' | 'spiral' | 'blink' | 'breath' | 'gaze')[]; intro: string;
 }
-export const BOSS_EVERY = 3;
-export const FINAL_DEPTH = 12;
+export let BOSS_EVERY = 3;
+export let FINAL_DEPTH = 12;
+/** How a run is measured out. The short adventure has fewer, smaller floors, more guardians, and teaches faster. */
+export const pace = { brief: false, rooms: 1, size: 0, xp: 1, loot: 1 };
+export function setPace(brief: boolean) { Object.assign(pace, brief ? { brief, rooms: 0.55, size: -14, xp: 2.3, loot: 1.5 } : { brief, rooms: 1, size: 0, xp: 1, loot: 1 }); BOSS_EVERY = brief ? 2 : 3; FINAL_DEPTH = brief ? 6 : 12; }
 /** One guardian every third floor. After the last, they return stronger. */
 export const BOSSES: BossDef[] = [
     { name: 'Morvath', title: 'The Bone Tyrant', look: 'skeleton', color: '#f5ead0', hp: 9, dmg: 1.7, spd: 150, size: 2.3, minion: 'Skeleton', biome: 'crypt', attacks: ['slam', 'charge', 'summon'], intro: '“Another set of bones for my throne.”' },
@@ -117,7 +130,7 @@ export const BOSSES: BossDef[] = [
 export const SECRET_BOSS = 5;
 export const isBossDepth = (d: number) => d % BOSS_EVERY === 0;
 /** The first four guard floors 3 to 12. After that the Star Dragon joins the rotation. */
-export const bossIndex = (d: number) => { const i = d / BOSS_EVERY - 1; return i < 4 ? i : [4, 0, 1, 2, 3][(i - 4) % 5]; };
+export const bossIndex = (d: number) => { if (pace.brief) return [0, 2, 3][(d / BOSS_EVERY - 1) % 3]; const i = d / BOSS_EVERY - 1; return i < 4 ? i : [4, 0, 1, 2, 3][(i - 4) % 5]; };
 export const bossFor = (d: number) => BOSSES[bossIndex(d)];
 
 export interface EliteDef { name: string; color: string; hp: number; dmg: number; spd: number; }

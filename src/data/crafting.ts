@@ -6,19 +6,19 @@ import { asset, ITEM_POOL, MATERIAL_TIERS } from './items';
 export interface Part { id: string; name: string; icon: string; color: string; from: string[]; }
 const P = (id: string, icon: string, name: string, color: string, ...from: string[]): Part => ({ id, icon, name, color, from });
 export const PARTS: Record<string, Part> = {
-    bone: P('bone', '🦴', 'Whispering Bone', '#e8e2d0', 'Skeleton', 'Zombie', 'Ghoul'),
-    ember: P('ember', '🔥', 'Living Ember', '#ff8a3a', 'Fire Elemental', 'Magma Ogre'),
+    bone: P('bone', '🦴', 'Whispering Bone', '#e8e2d0', 'Skeleton', 'Zombie', 'Ghoul', 'Bulwark'),
+    ember: P('ember', '🔥', 'Living Ember', '#ff8a3a', 'Fire Elemental', 'Magma Ogre', 'Candlewick'),
     frost: P('frost', '🧊', 'Unmelting Ice', '#a5e4ff', 'Frost Golem', 'Ice Wraith'),
-    ichor: P('ichor', '🧫', 'Cave Ichor', '#7be08a', 'Slime', 'Plague Rat', 'Hydromancer'),
+    ichor: P('ichor', '🧫', 'Cave Ichor', '#7be08a', 'Slime', 'Plague Rat', 'Hydromancer', 'Bog Mortar', 'Brood Nest'),
     silk: P('silk', '🕸️', 'Dreaming Silk', '#f0d8ff', 'Giant Spider', 'Dream Moth'),
     cloth: P('cloth', '👻', 'Wraithcloth', '#9fdcff', 'Wraith', 'Banshee', 'Phantasm'),
-    voidglass: P('voidglass', '🔮', 'Voidglass', '#a56aff', 'Void Reaver', 'Cultist', 'Shadow Guard'),
+    voidglass: P('voidglass', '🔮', 'Voidglass', '#a56aff', 'Void Reaver', 'Cultist', 'Shadow Guard', 'Lantern Eater'),
     gear: P('gear', '⚙️', 'Stubborn Gear', '#e0a05a', 'Clockwork Soldier', 'Scrap Drone', 'Chain Fiend'),
     gilt: P('gilt', '🟡', 'Breathing Gold', '#ffd75a', 'Gold Golem', 'Mimic', 'Treasure Imp'),
     ink: P('ink', '🖋️', 'Unspoken Ink', '#8f98ff', 'Animated Tome', 'Lich'),
     thorn: P('thorn', '🌹', 'Warm Thorn', '#ff8ab0', 'Thornling'),
     stardust: P('stardust', '⭐', 'Stardust', '#fff0b0', 'Star Jelly', 'Astral Sentinel'),
-    tusk: P('tusk', '🦷', 'Hill Tusk', '#d8c8a8', 'Ogre', 'Earth Golem'),
+    tusk: P('tusk', '🦷', 'Hill Tusk', '#d8c8a8', 'Ogre', 'Earth Golem', 'War Drummer', 'Gravemole'),
     heart: P('heart', '❤️‍🔥', 'Guardian Heart', '#ff5a7a'),
 };
 const BY_MONSTER: Record<string, string> = Object.fromEntries(Object.values(PARTS).flatMap(p => p.from.map(m => [m, p.id])));

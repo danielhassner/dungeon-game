@@ -8,6 +8,7 @@ import type { Game } from './Game';
 import type { Player } from './Player';
 import { isoX, pick, TILE } from './iso';
 import { rules } from './rules';
+import { grudge, guardianTurn, newAbility, patrol, quirks } from './depths';
 import { castUltimate } from './powers';
 import { weaponClass } from '../data/items';
 
@@ -58,18 +59,20 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
     if (e.yielded) return;
     if (e.disguised) { if (td < 105) game.wakeMimic(e); return; }
     if (!e.awake) {
-        if (td < (e.boss !== undefined ? 460 : 470) && level.lineOfSight(e.x, e.y, target.x, target.y)) game.wake(e);
-        else { if (Math.random() < dt * 0.4) e.wander = Math.random() * Math.PI * 2; if (e.wander !== undefined && Math.sin(game.time + e.x) > 0.55 && e.boss === undefined) step(e, e.wander, 40, dt, game); return; }
+        if (td < (e.boss !== undefined ? 460 : e.asleep ? 150 : e.named ? 380 : 470) && level.lineOfSight(e.x, e.y, target.x, target.y)) game.wake(e);
+        else if (e.asleep) return; else if (e.beat) { if (e.rest > 0) e.rest -= dt; else { const a = patrol(game, e); if (a !== null) step(e, a, 74, dt, game); } return; } else { if (Math.random() < dt * 0.4) e.wander = Math.random() * Math.PI * 2; if (e.wander !== undefined && Math.sin(game.time + e.x) > 0.55 && e.boss === undefined) step(e, e.wander, 40, dt, game); return; }
     }
     if (e.boss !== undefined) { updateBoss(e, target, td, dt, game); return; }
     if (e.enemyType === 'Treasure Imp') { flee(e, target, td, dt, game); return; }
 
     const def = ENEMY_DB[e.enemyType!] || ENEMY_DB['Skeleton'], el = e.elite ? ELITES[e.elite] : null;
-    const dmg = floorDmg(level.depth) * bite(level.depth) * rules.dmg * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1);
-    let spd = def.spd * rules.speed * rules.foeSpeed * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1);
+    const dmg = floorDmg(level.depth) * bite(level.depth) * rules.dmg * def.dmg * (el?.dmg || 1) * (e.isSmall ? 0.6 : 1) * (e.might || 1) * grudge(game);
+    let spd = def.spd * rules.speed * rules.foeSpeed * (el?.spd || 1) * (e.frenzy > 0 ? 1.7 : 1) * (e.slowTimer > 0 ? 0.45 : 1) * (e.haste || 1);
     if (e.rootTimer > 0) spd = 0;
     const sight = level.lineOfSight(e.x, e.y, target.x, target.y), a = to(e, target);
     const reach = 44 + game.radius(e) * 0.7;
+
+    if (quirks(game, e, target, td, dt, dmg)) return;
 
     // Scripted charge: runs in a line and rams whatever it meets.
     if (e.charge > 0) {
@@ -106,7 +109,7 @@ export function updateEnemy(e: Entity, dt: number, game: Game) {
     if (td < reach + 8 && e.attackCd <= 0) { e.windup = def.size > 1.3 ? 0.5 : 0.34; e.windupMax = e.windup; e.face = isoX(Math.cos(a), Math.sin(a)) > 0 ? 1 : -1; return; }
 
     e.abilityCd = (e.abilityCd ?? 2) - dt;
-    if (e.abilityCd <= 0 && td < 430 && sight) useAbility(e, target, td, a, dmg, game);
+    if (e.abilityCd <= 0 && td < 430 && sight) { useAbility(e, target, td, a, dmg, game); if (e.named) e.abilityCd *= 0.55; }
 }
 
 /** The imp never fights. It runs, sheds gold, and leaves for good after a while. */
@@ -137,6 +140,7 @@ function slam(e: Entity, r: number, delay: number, color: string, game: Game, on
 function useAbility(e: Entity, t: any, td: number, a: number, dmg: number, game: Game) {
     const { fx, level } = game;
     const shoot = (type: string, d: number, color: string, shape: string, effect?: string, speed = 420, off = 0) => game.shoot(e.x, e.y, a + off, type, e, d, color, shape, effect, { speed });
+    if (newAbility(e, t, dmg, game)) return;
     e.swing = 0.2;
     switch (e.enemyType) {
         case 'Ogre': case 'Magma Ogre':
@@ -212,6 +216,7 @@ function updateBoss(e: Entity, t: any, td: number, dt: number, game: Game) {
     const again = Math.floor((level.depth / 3 - 1) / 4), dmg = floorDmg(level.depth) * rules.dmg * b.dmg * (1 + again * 0.3);
     const a = to(e, t), reach = 50 + game.radius(e);
     if (rage && !e.raged) { e.raged = true; fx.kick(20); audio.play('roar'); fx.burst('shockwave', e.x, e.y, '#ff3b3b', 0.7, { r: 320 }); game.toast(`${b.name} is enraged!`); }
+    guardianTurn(game, e, dt);
     if (e.charge > 0) {
         e.charge -= dt; e.moving = true;
         const moved = level.move(e, Math.cos(e.chargeA) * 760 * dt, Math.sin(e.chargeA) * 760 * dt, 24);

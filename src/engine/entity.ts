@@ -7,7 +7,7 @@ export interface Entity {
     type: 'enemy' | 'enchanted_ally' | 'mirror_image' | 'recruitable_npc' | 'npc' | 'chest' | 'item_drop' | 'stairs-up' | 'stairs-down' | 'barrel' | 'shrine' | 'fountain' | 'spikes' | 'well' | 'rift' | 'rift-home' | 'relic'
         | 'rune' | 'mural' | 'lens' | 'mirror' | 'crystal' | 'face' | 'waystone' | 'building' | 'house' | 'folk' | 'statue' | 'lantern'
         | 'updraft' | 'wild' | 'champion' | 'keepsake' | 'last-door' | 'lamp' | 'deco' | 'prize' | 'sign'
-        | 'jetty' | 'skipper' | 'windpost' | 'gate' | 'beacon' | 'lever' | 'hoard' | 'furniture' | 'way-out' | 'glim' | 'thing';
+        | 'jetty' | 'skipper' | 'windpost' | 'gate' | 'beacon' | 'lever' | 'hoard' | 'furniture' | 'way-out' | 'glim' | 'thing' | 'trap';
     dead: boolean;
     hp?: number; maxHp?: number;
     enemyType?: string; baseColor?: string; elite?: string; boss?: number; size?: number;
