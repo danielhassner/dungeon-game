@@ -10,6 +10,7 @@ import { pick, TILE } from './iso';
 import { AIR, type Level } from './Level';
 import { profile, saveProfile } from './profile';
 import { champion } from './rivals';
+import { tidyEvening } from './cases';
 import { people, ready } from './town';
 import { teach, thing, type Mini } from './things';
 
@@ -30,7 +31,7 @@ function askBell(g: Game, e: Entity) {
 /** Where the rock stops, in one direction. */
 function rim(l: Level, home: Int16Array, a: number) { let x = MID, y = MID; for (let r = 0; r < 20; r += 0.25) { const nx = MID + Math.cos(a) * r * TILE, ny = MID + Math.sin(a) * r * TILE, i = Math.floor(ny / TILE) * l.width + Math.floor(nx / TILE); if (l.tiles[Math.floor(ny / TILE)]?.[Math.floor(nx / TILE)] === AIR) break; if (home[i] >= 0) { x = nx; y = ny; } } return { x, y, a }; }
 export function beginNight(g: Game) {
-    const l = g.level, p = g.player; if (!g.town || g.mini) return; p.mounted = null; g.carry = null; if (!g.isSandbox) { g.townUsed.bell = g.run.bosses; profile.siege.runs++; saveProfile(); }
+    const l = g.level, p = g.player; if (!g.town || g.mini) return; tidyEvening(g, true); p.mounted = null; g.carry = null; if (!g.isSandbox) { g.townUsed.bell = g.run.bosses; profile.siege.runs++; saveProfile(); }
     const has = new Set(people(g).map(f => f.trade)), lamps = l.entities.filter(e => e.type === 'lantern'), home = l.flood(26, 30, undefined, false, true), full = 320 + people(g).length * 8, flows = new Map<Entity | 'hearth', Int16Array>(), near = l.freeSpot(HEARTH.x, HEARTH.y + 20);
     lamps.forEach(o => { o.full = has.has('glassblower') ? 165 : 100; o.glow = o.full; o.out = false; flows.set(o, l.flood(Math.floor(o.x / TILE), Math.floor(o.y / TILE), undefined, false, true)); }); flows.set('hearth', l.flood(Math.floor(near.x / TILE), Math.floor(near.y / TILE), undefined, false, true));
     let decoy: Entity | null = null; if (has.has('puppeteer')) { const s = l.freeSpot(MID + 6.4 * TILE, MID + 5 * TILE); decoy = { x: s.x, y: s.y, type: 'lantern', seed: 1, glow: 190, full: 190, decoy: true, dead: false }; l.entities.push(decoy); flows.set(decoy, l.flood(Math.floor(s.x / TILE), Math.floor(s.y / TILE), undefined, false, true)); }

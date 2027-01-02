@@ -194,7 +194,7 @@ export class Game {
             if (isTyping(e) || this.ui.isRebinding) return;
             const k = this.keyBinds;
             if (this.photo) { e.preventDefault(); if (e.code === 'Escape' || e.code === k.photo) this.togglePhoto(); else if (e.code === 'Enter' && !e.repeat) this.ui.savePhoto(); return; }
-            if (e.code === 'Escape') { e.preventDefault(); if (this.ui.choosing) return; if (!this.ui.closeAll() && !this.stopSky()) this.ui.toggleMenu(); return; }
+            if (e.code === 'Escape') { e.preventDefault(); if (this.ui.choosing) return; if (!this.ui.closeAll() && !(this.mini?.kind !== 'case' && this.stopSky())) this.ui.toggleMenu(); return; }
             if (Object.values(k).includes(e.code)) e.preventDefault();
             if (e.repeat || this.isGameOver || this.ui.choosing) return;
             if (e.code === k.inventory) this.ui.toggleInventory();
